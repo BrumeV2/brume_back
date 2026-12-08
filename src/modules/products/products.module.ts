@@ -5,6 +5,7 @@ import { AdminProductsService } from './admin-products.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Box } from './entities/box.entity';
 import { Ingredient } from './entities/ingredient.entity';
+import { ProductChange } from './entities/product-change.entity';
 import { ProductFormat } from './entities/product-format.entity';
 import { Product } from './entities/product.entity';
 import { ProfileProduct } from './entities/profile-product.entity';
@@ -21,6 +22,7 @@ import { ProductsService } from './products.service';
       Ingredient,
       Box,
       ProfileProduct,
+      ProductChange,
     ]),
   ],
   controllers: [

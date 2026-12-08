@@ -12,8 +12,13 @@ import { ReplaceAddressesWithProfiles1793280000000 } from '../src/database/migra
 import { CreateProfileProducts1794926453490 } from '../src/database/migrations/1794926453490-CreateProfileProducts';
 import { AddProductSearch1795564800000 } from '../src/database/migrations/1795564800000-AddProductSearch';
 import { AddIngredientAliases1795651200000 } from '../src/database/migrations/1795651200000-AddIngredientAliases';
+import { CreateEmailNotificationsAndPasswordAccounts1795100000000 } from '../src/database/migrations/1795100000000-CreateEmailNotificationsAndPasswordAccounts';
+import { AddGenericEmailKind1795120000000 } from '../src/database/migrations/1795120000000-AddGenericEmailKind';
 import { AddProductCreation1795737600000 } from '../src/database/migrations/1795737600000-AddProductCreation';
+import { AddProductUpdate1795824000000 } from '../src/database/migrations/1795824000000-AddProductUpdate';
 import { AuthModule } from '../src/modules/auth/auth.module';
+import { AccountToken } from '../src/modules/auth/entities/account-token.entity';
+import { Mail } from '../src/modules/mail/entities/mail.entity';
 import { AuthRateLimit } from '../src/modules/auth/entities/auth-rate-limit.entity';
 import { OAuthTransaction } from '../src/modules/auth/entities/oauth-transaction.entity';
 import { Session } from '../src/modules/auth/entities/session.entity';
@@ -24,22 +29,26 @@ import { Box } from '../src/modules/products/entities/box.entity';
 import { Ingredient } from '../src/modules/products/entities/ingredient.entity';
 import { ProductFormat } from '../src/modules/products/entities/product-format.entity';
 import { Product } from '../src/modules/products/entities/product.entity';
+import { ProductChange } from '../src/modules/products/entities/product-change.entity';
 import { ProfileProduct } from '../src/modules/products/entities/profile-product.entity';
 import { IngredientType } from '../src/modules/products/enums/ingredient-type.enum';
 import { ProductsModule } from '../src/modules/products/products.module';
 import { Profile } from '../src/modules/users/entities/profile.entity';
-import { User } from '../src/modules/users/entities/user.entity';
+import { Role, User } from '../src/modules/users/entities/user.entity';
+import type { ProductChangeDto } from '../src/modules/products/dto/admin-product.dto';
+import type { ProductDetailDto } from '../src/modules/products/dto/product-detail.dto';
 
 interface ErrorBody {
   code: string;
   details?: { field: string; constraints: string[] }[];
 }
 
-// US-080 : création de produit en back-office (PostgreSQL + HTTP)
-describe('Création de produit (PostgreSQL + HTTP)', () => {
+// US-080 et US-081 : création et modification de produit en back-office (PostgreSQL + HTTP)
+describe('Création et modification de produit (PostgreSQL + HTTP)', () => {
   let app: INestApplication<App>;
   let db: DataSource;
   let sessionCookie: string;
+  let customerCookie: string;
   let userId: string;
   let baseId: string;
   let flavorId: string;
@@ -75,6 +84,8 @@ describe('Création de produit (PostgreSQL + HTTP)', () => {
           password: process.env.TEST_DB_PASSWORD ?? 'change-me',
           database,
           entities: [
+            AccountToken,
+            Mail,
             User,
             Session,
             OAuthTransaction,
@@ -85,15 +96,19 @@ describe('Création de produit (PostgreSQL + HTTP)', () => {
             Ingredient,
             Box,
             ProfileProduct,
+            ProductChange,
           ],
           migrations: [
             CreateGoogleAccountsAndSessions1793109589589,
             CreateCatalogue1793272229451,
             ReplaceAddressesWithProfiles1793280000000,
             CreateProfileProducts1794926453490,
+            CreateEmailNotificationsAndPasswordAccounts1795100000000,
+            AddGenericEmailKind1795120000000,
             AddProductSearch1795564800000,
             AddIngredientAliases1795651200000,
             AddProductCreation1795737600000,
+            AddProductUpdate1795824000000,
           ],
           migrationsRun: true,
           synchronize: false,
@@ -109,17 +124,24 @@ describe('Création de produit (PostgreSQL + HTTP)', () => {
     db = app.get(DataSource);
 
     await db.query(
-      'TRUNCATE "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients", "sessions", "profils", "utilisateurs" CASCADE',
+      'TRUNCATE "product_changes", "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients", "sessions", "profils", "utilisateurs" CASCADE',
     );
-    const user = await db.getRepository(User).save(
+    const [user, customer] = await db.getRepository(User).save([
       db.getRepository(User).create({
         googleSub: 'admin-products-e2e',
         email: 'catalogue@example.test',
+        role: Role.ADMIN,
         emailVerifiedAt: new Date(),
       }),
-    );
+      db.getRepository(User).create({
+        googleSub: 'customer-products-e2e',
+        email: 'client@example.test',
+        emailVerifiedAt: new Date(),
+      }),
+    ]);
     userId = user.id;
     sessionCookie = `brume_session=${await app.get(SessionsService).create(user)}`;
+    customerCookie = `brume_session=${await app.get(SessionsService).create(customer)}`;
 
     const [base, flavor] = await db.getRepository(Ingredient).save([
       {
@@ -351,5 +373,323 @@ describe('Création de produit (PostgreSQL + HTTP)', () => {
       .send(payload())
       .expect(403);
     expect(await counts()).toEqual(before);
+  });
+
+  it('réserve la création au rôle ADMIN', async () => {
+    const before = await counts();
+    const response = await post(
+      payload({
+        name: 'Client',
+        formats: [{ sku: 'CLI-1', packaging: 'bag', quantity: 10, price: 100 }],
+      }),
+      customerCookie,
+    ).expect(403);
+    expect((response.body as ErrorBody).code).toBe('FORBIDDEN');
+    expect(await counts()).toEqual(before);
+  });
+
+  describe('US-081 : modification', () => {
+    let product: AdminProductDto;
+    let bag: AdminProductDto['formats'][number];
+    let tin: AdminProductDto['formats'][number];
+
+    const patch = (
+      id: string,
+      body: object,
+      cookie: string | null = sessionCookie,
+    ) => {
+      const call = request(app.getHttpServer())
+        .patch(`/api/admin/products/${id}`)
+        .set('Origin', origin)
+        .set('X-CSRF-Protection', '1');
+      return (cookie ? call.set('Cookie', cookie) : call).send(body);
+    };
+
+    const adminGet = (path: string) =>
+      request(app.getHttpServer())
+        .get(`/api/admin/products/${path}`)
+        .set('Cookie', sessionCookie);
+
+    // État complet en base : produit, formats, composition et journal
+    const state = async (id: string) => ({
+      product: await db.getRepository(Product).findOneByOrFail({ id }),
+      formats: await db
+        .getRepository(ProductFormat)
+        .find({ where: { product: { id } }, order: { sku: 'ASC' } }),
+      links: (
+        await db.query<{ ingredientId: string }[]>(
+          'SELECT "ingredientId" FROM product_ingredients WHERE "productId" = $1 ORDER BY 1',
+          [id],
+        )
+      ).map((row) => row.ingredientId),
+      changes: await db.getRepository(ProductChange).countBy({ productId: id }),
+    });
+
+    beforeEach(async () => {
+      const sku = `MOD-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      product = (
+        await post(
+          payload({
+            name: 'Assam à modifier',
+            published: true,
+            ingredientIds: [baseId],
+            formats: [
+              {
+                sku: `${sku}-BAG`,
+                packaging: 'bag',
+                quantity: 100,
+                price: 1290,
+                stock: 10,
+              },
+              {
+                sku: `${sku}-TIN`,
+                packaging: 'tin',
+                quantity: 150,
+                price: 2490,
+                stock: 10,
+              },
+            ],
+          }),
+        ).expect(201)
+      ).body as AdminProductDto;
+      expect(product.version).toBe(1);
+      [bag, tin] = product.formats;
+    });
+
+    it('met à jour prix et composition : catalogue à jour, formats tracés stables, journal', async () => {
+      const response = await patch(product.id, {
+        version: 1,
+        name: 'Assam Bergamote Royal',
+        ingredientIds: [baseId, flavorId],
+        formats: [{ id: bag.id, price: 1390 }],
+      }).expect(200);
+      const updated = response.body as AdminProductDto;
+      expect(updated).toMatchObject({
+        name: 'Assam Bergamote Royal',
+        version: 2,
+      });
+
+      // Catalogue public : nouveau prix et nouvelle composition
+      const detail = (
+        await request(app.getHttpServer())
+          .get(`/api/products/${product.id}`)
+          .expect(200)
+      ).body as ProductDetailDto;
+      expect(detail.name).toBe('Assam Bergamote Royal');
+      expect(detail.formats.find((f) => f.id === bag.id)?.price).toBe(1390);
+      expect(detail.ingredients.map((i) => i.id).sort()).toEqual(
+        [baseId, flavorId].sort(),
+      );
+
+      // Une commande référence un format par id et sku : tous deux inchangés,
+      // aucun format supprimé (le prix figé de la commande vit dans OrderItem).
+      const after = await state(product.id);
+      expect(after.formats.map((f) => [f.id, f.sku]).sort()).toEqual(
+        [bag, tin].map((f) => [f.id, f.sku]).sort(),
+      );
+
+      // Journal : auteur, version et différences
+      const changes = (await adminGet(`${product.id}/changes`).expect(200))
+        .body as ProductChangeDto[];
+      expect(changes).toHaveLength(1);
+      expect(changes[0]).toMatchObject({ version: 2, userId });
+      expect(changes[0].changes).toEqual(
+        expect.arrayContaining([
+          {
+            field: 'name',
+            from: 'Assam à modifier',
+            to: 'Assam Bergamote Royal',
+          },
+          {
+            field: 'ingredientIds',
+            from: [baseId],
+            to: [baseId, flavorId].sort(),
+          },
+          { field: `formats.${bag.sku}.price`, from: 1290, to: 1390 },
+        ]),
+      );
+
+      // Le détail back-office expose la nouvelle version
+      expect(
+        ((await adminGet(product.id).expect(200)).body as AdminProductDto)
+          .version,
+      ).toBe(2);
+    });
+
+    it('ne laisse aboutir qu’une de deux modifications concurrentes', async () => {
+      const responses = await Promise.all([
+        patch(product.id, {
+          version: 1,
+          formats: [{ id: bag.id, price: 1111 }],
+        }),
+        patch(product.id, {
+          version: 1,
+          formats: [{ id: bag.id, price: 2222 }],
+        }),
+      ]);
+      expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+      const conflict = responses.find((r) => r.status === 409)!;
+      expect((conflict.body as ErrorBody).code).toBe('VERSION_CONFLICT');
+
+      const winner = (
+        responses.find((r) => r.status === 200)!.body as AdminProductDto
+      ).formats.find((f) => f.id === bag.id)!.price;
+      const after = await state(product.id);
+      expect(after.product.version).toBe(2);
+      expect(after.changes).toBe(1);
+      expect(after.formats.find((f) => f.id === bag.id)!.price).toBe(winner);
+    });
+
+    it('refuse une version périmée sans rien modifier', async () => {
+      await patch(product.id, { version: 1, name: 'Première' }).expect(200);
+      const before = await state(product.id);
+      const response = await patch(product.id, {
+        version: 1,
+        name: 'Seconde',
+      }).expect(409);
+      expect((response.body as ErrorBody).code).toBe('VERSION_CONFLICT');
+      expect(await state(product.id)).toEqual(before);
+    });
+
+    it.each([
+      [
+        'prix invalide',
+        () => ({
+          version: 1,
+          name: 'Partiel',
+          formats: [{ id: bag.id, price: 0 }],
+        }),
+        400,
+        'formats.0.price',
+      ],
+      [
+        'format inconnu',
+        () => ({
+          version: 1,
+          name: 'Partiel',
+          formats: [
+            { id: bag.id, price: 990 },
+            { id: '00000000-0000-4000-8000-000000000999', price: 990 },
+          ],
+        }),
+        400,
+        'formats.1.id',
+      ],
+      [
+        'référence modifiée',
+        () => ({ version: 1, formats: [{ id: bag.id, sku: 'NOUVELLE-REF' }] }),
+        400,
+        'formats.0.sku',
+      ],
+      [
+        'ingrédient inconnu',
+        () => ({
+          version: 1,
+          name: 'Partiel',
+          ingredientIds: ['00000000-0000-4000-8000-000000000999'],
+        }),
+        400,
+        'ingredientIds',
+      ],
+      [
+        'couple conditionnement + grammage répété',
+        () => ({
+          version: 1,
+          name: 'Partiel',
+          formats: [{ id: tin.id, packaging: 'bag', quantity: 100 }],
+        }),
+        400,
+        'formats',
+      ],
+      ['nom nul', () => ({ version: 1, name: null }), 400, 'name'],
+      [
+        'référence de nouveau format déjà prise',
+        () => ({
+          version: 1,
+          name: 'Partiel',
+          formats: [
+            { id: bag.id, price: 990 },
+            {
+              sku: 'ASB-BAG-100',
+              packaging: 'bag',
+              quantity: 500,
+              price: 4900,
+            },
+          ],
+        }),
+        409,
+        'formats.1.sku',
+      ],
+    ])(
+      'refuse une valeur invalide sans mise à jour partielle : %s',
+      async (_label, body, status, field) => {
+        const before = await state(product.id);
+        const response = await patch(product.id, body()).expect(status);
+        const error = response.body as ErrorBody;
+        expect(error.code).toBe('VALIDATION_ERROR');
+        expect(error.details!.map((d) => d.field)).toContain(field);
+        expect(await state(product.id)).toEqual(before);
+      },
+    );
+
+    it('ajoute un format et échange deux grammages dans une même modification', async () => {
+      const response = await patch(product.id, {
+        version: 1,
+        formats: [
+          { id: bag.id, packaging: 'tin', quantity: 150 },
+          { id: tin.id, packaging: 'bag', quantity: 100 },
+          {
+            sku: `${bag.sku}-XL`,
+            packaging: 'bag',
+            quantity: 500,
+            price: 4900,
+          },
+        ],
+      }).expect(200);
+      const updated = response.body as AdminProductDto;
+      expect(updated.version).toBe(2);
+      expect(updated.formats).toHaveLength(3);
+      expect(updated.formats.find((f) => f.id === bag.id)).toMatchObject({
+        packaging: 'tin',
+        quantity: 150,
+      });
+      expect(
+        updated.formats.find((f) => f.sku === `${bag.sku}-XL`),
+      ).toMatchObject({
+        stock: 0,
+      });
+    });
+
+    it('ne crée pas de version quand rien ne change', async () => {
+      const response = await patch(product.id, {
+        version: 1,
+        name: 'Assam à modifier',
+        formats: [{ id: bag.id, price: 1290 }],
+      }).expect(200);
+      expect((response.body as AdminProductDto).version).toBe(1);
+      expect((await state(product.id)).changes).toBe(0);
+    });
+
+    it('protège la modification : session, CSRF, rôle ADMIN, produit existant', async () => {
+      const before = await state(product.id);
+      await patch(product.id, { version: 1, name: 'X' }, null).expect(401);
+      await request(app.getHttpServer())
+        .patch(`/api/admin/products/${product.id}`)
+        .set('Cookie', sessionCookie)
+        .send({ version: 1, name: 'X' })
+        .expect(403);
+      await patch(product.id, { version: 1, name: 'X' }, customerCookie).expect(
+        403,
+      );
+      await request(app.getHttpServer())
+        .get(`/api/admin/products/${product.id}/changes`)
+        .set('Cookie', customerCookie)
+        .expect(403);
+      expect(await state(product.id)).toEqual(before);
+      await patch('00000000-0000-4000-8000-000000000999', {
+        version: 1,
+        name: 'X',
+      }).expect(404);
+    });
   });
 });

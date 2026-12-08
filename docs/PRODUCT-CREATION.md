@@ -9,7 +9,7 @@ X-CSRF-Protection: 1
 Cookie: brume_session=…
 ```
 
-> **Droits** : la route exige une session valide, mais **pas encore le rôle ADMIN**. La garde de rôle est en cours de développement ; il faudra l'ajouter sur `AdminProductsController` (voir le `TODO(admin)`). Tant qu'elle n'est pas posée, tout compte connecté peut créer un produit.
+> **Droits** : la route exige une session valide **et le rôle ADMIN** (`RolesGuard`, ajouté avec US-081). Un client connecté reçoit `403 FORBIDDEN`.
 
 ## Corps
 
@@ -53,14 +53,15 @@ Un produit créé par l'API est donc toujours **complet** (au moins un format et
 | 201 | — | `AdminProductDto` : produit, `published`, formats avec `sku` et stock exact, `createdById` |
 | 400 | `VALIDATION_ERROR` | champ invalide (chemin imbriqué : `formats.0.price`), champ inconnu, ingrédient introuvable (`ingredientIds` / `exists`) |
 | 401 | `UNAUTHENTICATED` | pas de session |
-| 403 | `FORBIDDEN` | `Origin` ou `X-CSRF-Protection` manquant |
+| 403 | `FORBIDDEN` | rôle ADMIN manquant |
+| 403 | `CSRF_INVALID` | session par cookie sans `Origin` autorisée ou sans `X-CSRF-Protection: 1` |
 | 409 | `VALIDATION_ERROR` | référence déjà utilisée : `details: [{ field: "formats.1.sku", constraints: ["unique"] }]` |
 
 ## Garanties
 
 - **Atomicité** : produit, formats et liens ingrédients sont écrits dans une seule transaction. Toute erreur annule l'ensemble, il n'y a jamais de produit partiel.
 - **Unicité** : la contrainte `UQ_product_formats_sku` en base fait foi. Le service contrôle d'abord les références pour désigner le format fautif. Si deux créations concurrentes utilisent la même référence, la violation de contrainte est convertie en 409 et une seule création aboutit.
-- **Publication** : un brouillon (`published = false`) est absent de toutes les routes publiques : catalogue, fiche (404), similaires et choix de filtres. Passer `published` à `true` suffit à le rendre visible. La modification d'un produit existant relève de US-081.
+- **Publication** : un brouillon (`published = false`) est absent de toutes les routes publiques : catalogue, fiche (404), similaires et choix de filtres. Passer `published` à `true` suffit à le rendre visible. La modification d'un produit existant est décrite dans [`PRODUCT-UPDATE.md`](PRODUCT-UPDATE.md).
 - **Audit** : `products.createdById` (FK vers `utilisateurs`, `ON DELETE SET NULL`), `created_at`, et un log applicatif `Produit créé id=… publié=… formats=… par utilisateur=…`. Le corps de la requête et l'image ne sont pas journalisés.
 
 ## Données existantes

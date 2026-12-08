@@ -1,5 +1,9 @@
 import { jest } from '@jest/globals';
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { QueryFailedError } from 'typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import { AdminProductsService } from './admin-products.service';
@@ -159,5 +163,176 @@ describe('AdminProductsService.create', () => {
     } as unknown as Error);
     manager.save.mockRejectedValue(failure);
     await expect(service.create(dto(), USER_ID)).rejects.toBe(failure);
+  });
+});
+
+describe('AdminProductsService.update', () => {
+  const PRODUCT_ID = '00000000-0000-4000-8000-0000000000b1';
+  const FORMAT_ID = '00000000-0000-4000-8000-0000000000f1';
+
+  const stored = (): Product =>
+    ({
+      id: PRODUCT_ID,
+      name: 'Assam',
+      description: null,
+      origin: 'Inde',
+      typeTea: 'noir',
+      image: null,
+      howMuchCaffeine: CaffeineLevel.HIGH,
+      moment: ConsumptionMoment.MORNING,
+      published: true,
+      version: 3,
+      createdById: USER_ID,
+      ingredients: [ingredient(BASE_ID, 'Thé noir Assam', IngredientType.BASE)],
+      formats: [
+        {
+          id: FORMAT_ID,
+          sku: 'ASSAM-BAG-50',
+          packaging: Packaging.BAG,
+          quantity: 50,
+          price: 590,
+          stock: 4,
+        },
+      ],
+      createdAt: new Date('2026-11-01T10:00:00Z'),
+      updatedAt: new Date('2026-11-01T10:00:00Z'),
+    }) as unknown as Product;
+
+  const manager = {
+    findOne: jest.fn<(entity: unknown, options: unknown) => Promise<unknown>>(),
+    findOneOrFail:
+      jest.fn<(entity: unknown, options: unknown) => Promise<unknown>>(),
+    findBy: jest.fn<(entity: unknown, where: unknown) => Promise<unknown[]>>(),
+    find: jest.fn<(entity: unknown, options: unknown) => Promise<unknown[]>>(),
+    create: jest.fn((_entity: unknown, data: object) => ({ ...data })),
+    save: jest.fn<(entity: { version?: number }) => Promise<unknown>>(),
+  };
+  const dataSource = {
+    transaction: jest.fn((work: (manager: EntityManager) => Promise<unknown>) =>
+      work(manager as unknown as EntityManager),
+    ),
+  };
+  const service = new AdminProductsService(dataSource as unknown as DataSource);
+  const update = (body: object) =>
+    service.update(PRODUCT_ID, { version: 3, ...body }, USER_ID);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    manager.findOne.mockResolvedValue({ id: PRODUCT_ID, version: 3 });
+    manager.findOneOrFail.mockResolvedValue(stored());
+    manager.findBy.mockResolvedValue([]);
+    manager.find.mockResolvedValue([]);
+    manager.save.mockImplementation((entity) => Promise.resolve(entity));
+  });
+
+  it('verrouille, modifie le prix, incrémente la version et journalise', async () => {
+    const result = await update({
+      name: 'Assam Royal',
+      formats: [{ id: FORMAT_ID, price: 690 }],
+    });
+
+    expect(manager.findOne).toHaveBeenCalledWith(
+      Product,
+      expect.objectContaining({ lock: { mode: 'pessimistic_write' } }),
+    );
+    expect(result).toMatchObject({ name: 'Assam Royal', version: 4 });
+    expect(result.formats[0]).toMatchObject({
+      sku: 'ASSAM-BAG-50',
+      price: 690,
+    });
+    // produit puis journal, dans la même transaction
+    expect(manager.save).toHaveBeenCalledTimes(2);
+    expect(manager.save.mock.calls[1][0]).toEqual({
+      productId: PRODUCT_ID,
+      userId: USER_ID,
+      version: 4,
+      changes: [
+        { field: 'name', from: 'Assam', to: 'Assam Royal' },
+        { field: 'formats.ASSAM-BAG-50.price', from: 590, to: 690 },
+      ],
+    });
+  });
+
+  it('ne crée ni version ni journal quand rien ne change', async () => {
+    const result = await update({ name: 'Assam' });
+    expect(result.version).toBe(3);
+    expect(manager.save).not.toHaveBeenCalled();
+  });
+
+  it('refuse une version périmée sans rien enregistrer', async () => {
+    manager.findOne.mockResolvedValue({ id: PRODUCT_ID, version: 4 });
+    const error: unknown = await update({ name: 'X' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConflictException);
+    expect((error as ConflictException).getResponse()).toMatchObject({
+      code: 'VERSION_CONFLICT',
+    });
+    expect(manager.save).not.toHaveBeenCalled();
+  });
+
+  it('renvoie 404 pour un produit inconnu', async () => {
+    manager.findOne.mockResolvedValue(null);
+    await expect(update({ name: 'X' })).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it.each([
+    [
+      'référence modifiée',
+      { formats: [{ id: FORMAT_ID, sku: 'OTHER-SKU' }] },
+      'formats.0.sku',
+    ],
+    [
+      'format d’un autre produit',
+      { formats: [{ id: '00000000-0000-4000-8000-0000000000f9', price: 1 }] },
+      'formats.0.id',
+    ],
+    [
+      'couple conditionnement + grammage répété',
+      {
+        formats: [
+          {
+            sku: 'NEW-BAG-50',
+            packaging: Packaging.BAG,
+            quantity: 50,
+            price: 1,
+          },
+        ],
+      },
+      'formats',
+    ],
+  ])('refuse : %s', async (_label, body, field) => {
+    const error: unknown = await update(body).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getResponse()).toMatchObject({
+      details: [{ field }],
+    });
+    expect(manager.save).not.toHaveBeenCalled();
+  });
+
+  it('refuse une référence de nouveau format déjà utilisée', async () => {
+    manager.find.mockResolvedValue([{ id: 'x', sku: 'NEW-TIN-100' }]);
+    const error: unknown = await update({
+      formats: [
+        { id: FORMAT_ID, price: 690 },
+        {
+          sku: 'NEW-TIN-100',
+          packaging: Packaging.TIN,
+          quantity: 100,
+          price: 1,
+        },
+      ],
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConflictException);
+    expect((error as ConflictException).getResponse()).toMatchObject({
+      details: [{ field: 'formats.1.sku', constraints: ['unique'] }],
+    });
+  });
+
+  it('refuse un ingrédient inconnu', async () => {
+    await expect(update({ ingredientIds: [FLAVOR_ID] })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(manager.save).not.toHaveBeenCalled();
   });
 });

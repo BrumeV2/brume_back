@@ -27,6 +27,7 @@ import { CreateProfileProducts1794926453490 } from '../src/database/migrations/1
 import { AddProductSearch1795564800000 } from '../src/database/migrations/1795564800000-AddProductSearch';
 import { AddIngredientAliases1795651200000 } from '../src/database/migrations/1795651200000-AddIngredientAliases';
 import { AddProductCreation1795737600000 } from '../src/database/migrations/1795737600000-AddProductCreation';
+import { AddProductUpdate1795824000000 } from '../src/database/migrations/1795824000000-AddProductUpdate';
 import { IngredientListItemDto } from '../src/modules/products/dto/ingredient-list-item.dto';
 import { AuthModule } from '../src/modules/auth/auth.module';
 import { AuthRateLimit } from '../src/modules/auth/entities/auth-rate-limit.entity';
@@ -39,6 +40,7 @@ import { Box } from '../src/modules/products/entities/box.entity';
 import { Ingredient } from '../src/modules/products/entities/ingredient.entity';
 import { ProductFormat } from '../src/modules/products/entities/product-format.entity';
 import { Product } from '../src/modules/products/entities/product.entity';
+import { ProductChange } from '../src/modules/products/entities/product-change.entity';
 import { ProfileProduct } from '../src/modules/products/entities/profile-product.entity';
 import { CaffeineLevel } from '../src/modules/products/enums/caffeine-level.enum';
 import { ProfileProductType } from '../src/modules/products/enums/profile-product-type.enum';
@@ -101,6 +103,7 @@ describe('Catalogue produits (PostgreSQL + HTTP)', () => {
             Ingredient,
             Box,
             ProfileProduct,
+            ProductChange,
           ],
           migrations: [
             AddGenericEmailKind1795120000000,
@@ -112,6 +115,7 @@ describe('Catalogue produits (PostgreSQL + HTTP)', () => {
             AddProductSearch1795564800000,
             AddIngredientAliases1795651200000,
             AddProductCreation1795737600000,
+            AddProductUpdate1795824000000,
           ],
           migrationsRun: true,
           synchronize: false,
@@ -495,7 +499,7 @@ describe('Catalogue produits (PostgreSQL + HTTP)', () => {
   it('retourne des choix vides et des prix nuls pour un catalogue vide', async () => {
     try {
       await db.query(
-        'TRUNCATE "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
+        'TRUNCATE "product_changes", "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
       );
       expect(await options()).toEqual({
         ingredients: [],
@@ -1517,7 +1521,7 @@ async function seedIngredientCatalogue(
   dataSource: DataSource,
 ): Promise<Record<string, string>> {
   await dataSource.query(
-    'TRUNCATE "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
+    'TRUNCATE "product_changes", "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
   );
 
   const ingredient = Object.fromEntries(
@@ -1613,7 +1617,7 @@ async function seedSearchCatalogue(
   dataSource: DataSource,
 ): Promise<Record<string, string>> {
   await dataSource.query(
-    'TRUNCATE "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
+    'TRUNCATE "product_changes", "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
   );
 
   const ingredient = Object.fromEntries(
@@ -1689,7 +1693,7 @@ async function seedSimilarProducts(
   dataSource: DataSource,
 ): Promise<Record<string, string>> {
   await dataSource.query(
-    'TRUNCATE "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
+    'TRUNCATE "product_changes", "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
   );
 
   const ingredient = Object.fromEntries(
@@ -1779,7 +1783,7 @@ async function seedSimilarProducts(
 // Jeu de données dédié aux tris : prix égaux, produit sans format, produits sans avis
 async function seedSortedCatalogue(dataSource: DataSource): Promise<void> {
   await dataSource.query(
-    'TRUNCATE "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
+    'TRUNCATE "product_changes", "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
   );
   await dataSource.query(
     `DELETE FROM "utilisateurs" WHERE email LIKE '%@sort.test'`,
@@ -1864,7 +1868,7 @@ async function seedSortedCatalogue(dataSource: DataSource): Promise<void> {
 
 async function seedCatalogue(dataSource: DataSource): Promise<void> {
   await dataSource.query(
-    'TRUNCATE "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
+    'TRUNCATE "product_changes", "profile_products", "box_products", "product_ingredients", "product_formats", "boxes", "products", "ingredients"',
   );
 
   const [theNoir, bergamote, sencha, cannelle] = await dataSource

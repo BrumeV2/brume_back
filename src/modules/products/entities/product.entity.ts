@@ -1,4 +1,5 @@
 import {
+  Check,
   Column,
   Entity,
   JoinColumn,
@@ -18,6 +19,7 @@ import { ProductFormat } from './product-format.entity';
 import { ProfileProduct } from './profile-product.entity';
 
 @Entity('products')
+@Check('CHK_products_version', `"version" >= 1`)
 export class Product extends BaseEntity {
   @Column({ type: 'varchar' })
   name: string;
@@ -45,6 +47,11 @@ export class Product extends BaseEntity {
   // Défaut base à true pour les données antérieures ; l'API de création démarre en brouillon (false)
   @Column({ type: 'boolean', default: true })
   published: boolean;
+
+  // Concurrence optimiste (US-081) : incrémentée à chaque modification effective.
+  // Une modification fondée sur une version périmée est refusée (409).
+  @Column({ type: 'int', default: 1 })
+  version: number;
 
   // Audit : compte à l'origine de la création, null pour les données antérieures
   @Column({ type: 'uuid', nullable: true })
