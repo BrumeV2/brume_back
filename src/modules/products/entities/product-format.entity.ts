@@ -8,7 +8,12 @@ export const SKU_PATTERN = /^[A-Z0-9-]{2,40}$/;
 
 // Un format de vente d'un produit : conditionnement + grammage, avec son prix et son stock
 @Entity('product_formats')
-@Unique(['product', 'packaging', 'quantity'])
+// Vérifiée au commit : une modification peut échanger les grammages de deux formats (US-081)
+@Unique(
+  'UQ_product_formats_packaging_quantity',
+  ['product', 'packaging', 'quantity'],
+  { deferrable: 'INITIALLY DEFERRED' },
+)
 @Unique('UQ_product_formats_sku', ['sku'])
 @Check('CHK_product_formats_sku', `"sku" ~ '^[A-Z0-9-]{2,40}$'`)
 export class ProductFormat extends BaseEntity {

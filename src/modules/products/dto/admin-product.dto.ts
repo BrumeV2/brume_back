@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CaffeineLevel } from '../enums/caffeine-level.enum';
 import { ConsumptionMoment } from '../enums/consumption-moment.enum';
 import { IngredientType } from '../enums/ingredient-type.enum';
@@ -36,6 +36,12 @@ export class AdminProductDto {
       'false : brouillon, absent du catalogue, de la fiche, des similaires et des filtres.',
   })
   published!: boolean;
+  @ApiProperty({
+    type: 'integer',
+    description:
+      'Version courante, à renvoyer telle quelle dans PATCH (concurrence optimiste).',
+  })
+  version!: number;
   @ApiProperty({ type: [AdminProductIngredientDto] })
   ingredients!: AdminProductIngredientDto[];
   @ApiProperty({
@@ -52,4 +58,32 @@ export class AdminProductDto {
   createdById!: string | null;
   @ApiProperty() createdAt!: Date;
   @ApiProperty() updatedAt!: Date;
+}
+
+export class ProductChangeEntryDto {
+  @ApiProperty({
+    example: 'formats.ASSAM-BAG-100.price',
+    description:
+      'Champ modifié. Formats désignés par leur référence ; `formats.<sku>` seul = format ajouté.',
+  })
+  field!: string;
+  @ApiPropertyOptional({
+    description: 'Valeur précédente (absente pour image).',
+  })
+  from?: unknown;
+  @ApiPropertyOptional({ description: 'Nouvelle valeur (absente pour image).' })
+  to?: unknown;
+}
+
+export class ProductChangeDto {
+  @ApiProperty({
+    type: 'integer',
+    description: 'Version produite par la modification.',
+  })
+  version!: number;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  userId!: string | null;
+  @ApiProperty({ type: [ProductChangeEntryDto] })
+  changes!: ProductChangeEntryDto[];
+  @ApiProperty() createdAt!: Date;
 }

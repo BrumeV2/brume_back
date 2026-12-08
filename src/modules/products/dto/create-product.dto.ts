@@ -26,17 +26,17 @@ import { CaffeineLevel } from '../enums/caffeine-level.enum';
 import { ConsumptionMoment } from '../enums/consumption-moment.enum';
 import { Packaging } from '../enums/packaging.enum';
 
-const MAX_INT = 2147483647;
+export const MAX_INT = 2147483647;
 export const MAX_FORMATS = 20;
 export const MAX_INGREDIENTS = 50;
 
 // Texte obligatoire : espaces de bord retirés
-const Trimmed = () =>
+export const Trimmed = () =>
   Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   );
 // Texte facultatif : espaces de bord retirés, chaîne vide enregistrée comme null
-const OptionalText = () =>
+export const OptionalText = () =>
   Transform(({ value }: { value: unknown }) => {
     if (typeof value !== 'string') return value;
     const trimmed = value.trim();
