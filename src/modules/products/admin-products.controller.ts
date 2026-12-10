@@ -24,8 +24,14 @@ import { ApiErrorDto } from '../../common/dto/api-error.dto';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Role } from '../users/entities/user.entity';
 import { AdminProductsService } from './admin-products.service';
+import { AdminStockService } from './admin-stock.service';
 import { AdminProductDto, ProductChangeDto } from './dto/admin-product.dto';
 import { CreateProductDto } from './dto/create-product.dto';
+import {
+  StockAdjustmentDto,
+  StockLevelDto,
+  StockMovementDto,
+} from './dto/stock-adjustment.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 
 // Origin n'est pas déclaré : le navigateur l'envoie seul et Swagger UI ne peut pas le fixer.
@@ -38,6 +44,7 @@ const CsrfHeader = () =>
   });
 
 const IdParam = () => ApiParam({ name: 'id', format: 'uuid' });
+const FormatIdParam = () => ApiParam({ name: 'formatId', format: 'uuid' });
 const uuid = new ParseUUIDPipe({ version: '4' });
 
 // Session valide (garde globale) puis rôle ADMIN : un client reçoit 403
@@ -54,7 +61,10 @@ const uuid = new ParseUUIDPipe({ version: '4' });
 @UseGuards(RolesGuard)
 @Controller('admin/products')
 export class AdminProductsController {
-  constructor(private readonly adminProducts: AdminProductsService) {}
+  constructor(
+    private readonly adminProducts: AdminProductsService,
+    private readonly adminStock: AdminStockService,
+  ) {}
 
   @Post()
   @ApiOperation({
@@ -133,5 +143,58 @@ export class AdminProductsController {
   @ApiResponse({ status: 404, type: ApiErrorDto, description: 'NOT_FOUND' })
   findChanges(@Param('id', uuid) id: string) {
     return this.adminProducts.findChanges(id);
+  }
+
+  @Post(':id/formats/:formatId/stock-adjustments')
+  @ApiOperation({
+    summary: 'Ajuster le stock d’un format (US-005)',
+    description:
+      'Entrée (`delta` positif) ou sortie (`delta` négatif), avec motif. Le format est verrouillé pendant l’opération : deux ajustements simultanés s’appliquent l’un après l’autre, sans perte. Le stock ne passe jamais sous zéro. Chaque ajustement est historisé ; la disponibilité publique est recalculée immédiatement.',
+  })
+  @IdParam()
+  @FormatIdParam()
+  @CsrfHeader()
+  @ApiCreatedResponse({ type: StockLevelDto })
+  @ApiResponse({
+    status: 400,
+    type: ApiErrorDto,
+    description:
+      'VALIDATION_ERROR : delta nul ou hors bornes, motif absent ou trop court, stock résultant au-delà du maximum.',
+  })
+  @ApiResponse({
+    status: 404,
+    type: ApiErrorDto,
+    description: 'NOT_FOUND : format absent ou appartenant à un autre produit.',
+  })
+  @ApiResponse({
+    status: 409,
+    type: ApiErrorDto,
+    description:
+      'OUT_OF_STOCK : la sortie rendrait le stock négatif. STOCK_CONFLICT : `expectedStock` ne correspond plus au stock actuel.',
+  })
+  adjustStock(
+    @Param('id', uuid) id: string,
+    @Param('formatId', uuid) formatId: string,
+    @CurrentUser('id') userId: string,
+    @Body() dto: StockAdjustmentDto,
+  ) {
+    return this.adminStock.adjust(id, formatId, dto, userId);
+  }
+
+  @Get(':id/formats/:formatId/stock-movements')
+  @ApiOperation({
+    summary: 'Historique du stock d’un format (US-005)',
+    description:
+      'Les 100 mouvements les plus récents, du plus récent au plus ancien.',
+  })
+  @IdParam()
+  @FormatIdParam()
+  @ApiOkResponse({ type: [StockMovementDto] })
+  @ApiResponse({ status: 404, type: ApiErrorDto, description: 'NOT_FOUND' })
+  findStockMovements(
+    @Param('id', uuid) id: string,
+    @Param('formatId', uuid) formatId: string,
+  ) {
+    return this.adminStock.findMovements(id, formatId);
   }
 }

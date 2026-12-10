@@ -11,6 +11,7 @@ import { AdminProductsService } from './admin-products.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { Ingredient } from './entities/ingredient.entity';
 import { Product } from './entities/product.entity';
+import { StockMovementType } from './enums/stock-movement-type.enum';
 import { CaffeineLevel } from './enums/caffeine-level.enum';
 import { ConsumptionMoment } from './enums/consumption-moment.enum';
 import { IngredientType } from './enums/ingredient-type.enum';
@@ -61,7 +62,7 @@ describe('AdminProductsService.create', () => {
     findBy: jest.fn<(entity: unknown, where: unknown) => Promise<unknown[]>>(),
     find: jest.fn<(entity: unknown, options: unknown) => Promise<unknown[]>>(),
     create: jest.fn((_entity: unknown, data: object) => ({ ...data })),
-    save: jest.fn<(entity: Product) => Promise<Product>>(),
+    save: jest.fn<(entity: Product | unknown[]) => Promise<unknown>>(),
   };
   const dataSource = {
     transaction: jest.fn((work: (manager: EntityManager) => Promise<unknown>) =>
@@ -80,8 +81,11 @@ describe('AdminProductsService.create', () => {
       ingredient(BASE_ID, 'Thé noir Assam', IngredientType.BASE),
     ]);
     manager.find.mockResolvedValue([]);
-    manager.save.mockImplementation((product) =>
-      Promise.resolve({
+    manager.save.mockImplementation((entity) => {
+      // Mouvements de stock initiaux (US-005)
+      if (Array.isArray(entity)) return Promise.resolve(entity);
+      const product = entity;
+      return Promise.resolve({
         ...product,
         id: 'new-product',
         createdAt: new Date('2026-11-19T10:00:00Z'),
@@ -90,16 +94,17 @@ describe('AdminProductsService.create', () => {
           ...format,
           id: `format-${index}`,
         })),
-      }),
-    );
+      });
+    });
   });
 
   it('crée un brouillon complet dans une transaction et trace son auteur', async () => {
     const result = await service.create(dto(), USER_ID);
 
     expect(dataSource.transaction).toHaveBeenCalledTimes(1);
-    expect(manager.save).toHaveBeenCalledTimes(1);
-    const saved = manager.save.mock.calls[0][0];
+    // produit, puis stock initial des formats non vides (US-005)
+    expect(manager.save).toHaveBeenCalledTimes(2);
+    const saved = manager.save.mock.calls[0][0] as Product;
     expect(saved).toMatchObject({
       name: 'Assam Bergamote',
       published: false,
@@ -107,6 +112,16 @@ describe('AdminProductsService.create', () => {
     });
     expect(saved.formats).toHaveLength(2);
     expect(saved.ingredients).toHaveLength(2);
+    expect(manager.save.mock.calls[1][0]).toEqual([
+      {
+        formatId: 'format-0',
+        type: StockMovementType.INITIAL,
+        delta: 4,
+        stockAfter: 4,
+        reason: null,
+        userId: USER_ID,
+      },
+    ]);
 
     expect(result).toMatchObject({
       id: 'new-product',
@@ -336,6 +351,56 @@ describe('AdminProductsService.update', () => {
     expect((error as ConflictException).getResponse()).toMatchObject({
       details: [{ field: 'formats.1.sku', constraints: ['unique'] }],
     });
+  });
+
+  it('refuse de réécrire le stock d’un format existant (US-005)', async () => {
+    const error: unknown = await update({
+      formats: [{ id: FORMAT_ID, price: 690, stock: 99 }],
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getResponse()).toMatchObject({
+      details: [
+        { field: 'formats.0.stock', constraints: ['useStockAdjustment'] },
+      ],
+    });
+    expect(manager.save).not.toHaveBeenCalled();
+  });
+
+  it('accepte le stock actuel renvoyé tel quel avec le reste du format', async () => {
+    const result = await update({
+      formats: [{ id: FORMAT_ID, price: 690, stock: 4 }],
+    });
+    expect(result.formats[0]).toMatchObject({ price: 690, stock: 4 });
+  });
+
+  it('ouvre l’historique de stock d’un format ajouté', async () => {
+    manager.save.mockImplementation((entity) => {
+      const product = entity as Product;
+      if (product.formats)
+        product.formats.forEach((format) => (format.id ??= 'new-format'));
+      return Promise.resolve(entity);
+    });
+    await update({
+      formats: [
+        {
+          sku: 'NEW-TIN-100',
+          packaging: Packaging.TIN,
+          quantity: 100,
+          price: 1290,
+          stock: 7,
+        },
+      ],
+    });
+    // produit, journal, puis stock initial du seul nouveau format
+    expect(manager.save).toHaveBeenCalledTimes(3);
+    expect(manager.save.mock.calls[2][0]).toEqual([
+      expect.objectContaining({
+        formatId: 'new-format',
+        type: StockMovementType.INITIAL,
+        delta: 7,
+        stockAfter: 7,
+      }),
+    ]);
   });
 
   it('refuse un ingrédient inconnu', async () => {

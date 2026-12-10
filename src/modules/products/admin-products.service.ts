@@ -9,6 +9,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, In, QueryFailedError } from 'typeorm';
 import type { EntityManager } from 'typeorm';
 import { AdminAuditService } from '../admin-security/admin-audit.service';
+import { recordInitialStock } from './admin-stock.service';
 import { AdminProductDto, ProductChangeDto } from './dto/admin-product.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import {
@@ -158,6 +159,7 @@ export class AdminProductsService {
     if (dto.published !== undefined) product.published = dto.published;
     if (dto.ingredientIds)
       product.ingredients = await findIngredients(manager, dto.ingredientIds);
+    const known = new Set(product.formats.map((format) => format.id));
     if (dto.formats) await applyFormats(manager, product, dto.formats);
 
     const changes = diffProducts(before, snapshotProduct(product));
@@ -173,6 +175,12 @@ export class AdminProductsService {
         version: saved.version,
         changes,
       }),
+    );
+    // US-005 : stock initial des formats ajoutés (id attribué par la sauvegarde)
+    await recordInitialStock(
+      manager,
+      saved.formats.filter((format) => !known.has(format.id)),
+      userId,
     );
     await this.audit.record(
       {
@@ -222,6 +230,8 @@ export class AdminProductsService {
         ),
       }),
     );
+    // US-005 : le stock initial ouvre l'historique de chaque format
+    await recordInitialStock(manager, saved.formats, userId);
     await this.audit.record(
       {
         actorId: userId,
@@ -304,10 +314,18 @@ async function applyFormats(
       });
       return;
     }
+    // US-005 : le stock d'un format existant ne change que par un ajustement journalisé
+    // (POST …/stock-adjustments). Le renvoyer inchangé reste permis.
+    if (input.stock !== undefined && input.stock !== format.stock) {
+      errors.push({
+        field: `formats.${index}.stock`,
+        constraints: ['useStockAdjustment'],
+      });
+      return;
+    }
     if (input.packaging !== undefined) format.packaging = input.packaging;
     if (input.quantity !== undefined) format.quantity = input.quantity;
     if (input.price !== undefined) format.price = input.price;
-    if (input.stock !== undefined) format.stock = input.stock;
   });
   if (errors.length)
     throw validationError('Un ou plusieurs formats sont invalides.', errors);

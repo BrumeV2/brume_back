@@ -142,7 +142,8 @@ Le front se base sur `code`, qui est stable. `message` est un texte en français
 | POST | `/admin/products/{id}/archive` | ADMIN | 082 |
 | POST | `/admin/products/{id}/variants` | ADMIN | 080 |
 | PATCH | `/admin/variants/{id}` | ADMIN | 081 |
-| POST | `/admin/variants/{id}/stock-adjustments` | ADMIN | 005 |
+| POST | `/admin/products/{id}/formats/{formatId}/stock-adjustments` | ADMIN | 005 — livré, voir [`STOCK-ADJUSTMENT.md`](STOCK-ADJUSTMENT.md) (contrat : `/admin/variants/{id}/stock-adjustments`) |
+| GET | `/admin/products/{id}/formats/{formatId}/stock-movements` | ADMIN | 005 — historique du stock |
 | GET | `/admin/orders` (`status`, `q`, `page`) | ADMIN | 083 |
 | GET | `/admin/orders/{id}` | ADMIN | 083 |
 | POST | `/admin/orders/{id}/transitions` | ADMIN | 083 |
