@@ -1,29 +1,20 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { PaginationMetaDto } from '../../../common/dto/paginated-response.dto';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
+import { AUDIT_RESOURCE_TYPES } from '../entities/admin-audit-log.entity';
 import type {
   AuditActorType,
   AuditResourceType,
 } from '../entities/admin-audit-log.entity';
 
-const RESOURCE_TYPES: readonly AuditResourceType[] = [
-  'product',
-  'stock',
-  'order',
-  'refund',
-  'user',
-  'content',
-  'mail',
-  'admin_access',
-];
-
 export class AdminAuditLogQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({
-    enum: RESOURCE_TYPES,
+    enum: AUDIT_RESOURCE_TYPES,
     description: 'Filtrer par type d objet metier',
   })
   @IsOptional()
-  @IsIn(RESOURCE_TYPES)
+  @IsIn(AUDIT_RESOURCE_TYPES)
   resourceType?: AuditResourceType;
 
   @ApiPropertyOptional({
@@ -49,7 +40,7 @@ export class AdminAuditLogItemDto {
   id!: string;
 
   @ApiProperty({ format: 'date-time' })
-  createdAt!: string;
+  createdAt!: Date;
 
   @ApiPropertyOptional({ format: 'uuid', nullable: true })
   actorId!: string | null;
@@ -60,7 +51,7 @@ export class AdminAuditLogItemDto {
   @ApiProperty({ example: 'PRODUCT_UPDATED' })
   action!: string;
 
-  @ApiProperty({ enum: RESOURCE_TYPES })
+  @ApiProperty({ enum: AUDIT_RESOURCE_TYPES })
   resourceType!: AuditResourceType;
 
   @ApiProperty({ example: '8ac06346-f11b-4118-afa9-0a494c17dfdd' })
@@ -77,24 +68,10 @@ export class AdminAuditLogItemDto {
   requestId!: string | null;
 }
 
-export class AdminAuditLogPageMetaDto {
-  @ApiProperty()
-  page!: number;
-
-  @ApiProperty()
-  limit!: number;
-
-  @ApiProperty()
-  total!: number;
-
-  @ApiProperty()
-  totalPages!: number;
-}
-
 export class AdminAuditLogPageDto {
   @ApiProperty({ type: [AdminAuditLogItemDto] })
   data!: AdminAuditLogItemDto[];
 
-  @ApiProperty({ type: AdminAuditLogPageMetaDto })
-  meta!: AdminAuditLogPageMetaDto;
+  @ApiProperty({ type: PaginationMetaDto })
+  meta!: PaginationMetaDto;
 }

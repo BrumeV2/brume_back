@@ -4,7 +4,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, In, QueryFailedError } from 'typeorm';
@@ -39,7 +38,7 @@ export class AdminProductsService {
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
-    @Optional() private readonly audit?: AdminAuditService,
+    private readonly audit: AdminAuditService,
   ) {}
 
   // US-080 : produit, formats et ingrédients enregistrés dans une seule transaction.
@@ -175,21 +174,19 @@ export class AdminProductsService {
         changes,
       }),
     );
-    if (this.audit) {
-      await this.audit.record(
-        {
-          actorId: userId,
-          action: 'PRODUCT_UPDATED',
-          resourceType: 'product',
-          resourceId: saved.id,
-          metadata: {
-            version: saved.version,
-            changedFields: changes.map((change) => change.field),
-          },
+    await this.audit.record(
+      {
+        actorId: userId,
+        action: 'PRODUCT_UPDATED',
+        resourceType: 'product',
+        resourceId: saved.id,
+        metadata: {
+          version: saved.version,
+          changedFields: changes.map((change) => change.field),
         },
-        manager,
-      );
-    }
+      },
+      manager,
+    );
     return { product: saved, changes };
   }
 
@@ -225,21 +222,19 @@ export class AdminProductsService {
         ),
       }),
     );
-    if (this.audit) {
-      await this.audit.record(
-        {
-          actorId: userId,
-          action: 'PRODUCT_CREATED',
-          resourceType: 'product',
-          resourceId: saved.id,
-          metadata: {
-            published: saved.published,
-            formatsCount: saved.formats.length,
-          },
+    await this.audit.record(
+      {
+        actorId: userId,
+        action: 'PRODUCT_CREATED',
+        resourceType: 'product',
+        resourceId: saved.id,
+        metadata: {
+          published: saved.published,
+          formatsCount: saved.formats.length,
         },
-        manager,
-      );
-    }
+      },
+      manager,
+    );
     return saved;
   }
 }
