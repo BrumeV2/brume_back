@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { AdminProductsController } from './admin-products.controller';
 import { AdminProductsService } from './admin-products.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AdminSecurityModule } from '../admin-security/admin-security.module';
 import { Box } from './entities/box.entity';
 import { Ingredient } from './entities/ingredient.entity';
 import { ProductChange } from './entities/product-change.entity';
@@ -24,6 +25,7 @@ import { ProductsService } from './products.service';
       ProfileProduct,
       ProductChange,
     ]),
+    AdminSecurityModule,
   ],
   controllers: [
     ProductsController,

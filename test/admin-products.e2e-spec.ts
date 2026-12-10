@@ -16,6 +16,8 @@ import { CreateEmailNotificationsAndPasswordAccounts1795100000000 } from '../src
 import { AddGenericEmailKind1795120000000 } from '../src/database/migrations/1795120000000-AddGenericEmailKind';
 import { AddProductCreation1795737600000 } from '../src/database/migrations/1795737600000-AddProductCreation';
 import { AddProductUpdate1795824000000 } from '../src/database/migrations/1795824000000-AddProductUpdate';
+import { CreateAdminAuditLogs1795910400000 } from '../src/database/migrations/1795910400000-CreateAdminAuditLogs';
+import { AdminAuditLog } from '../src/modules/admin-security/entities/admin-audit-log.entity';
 import { AuthModule } from '../src/modules/auth/auth.module';
 import { AccountToken } from '../src/modules/auth/entities/account-token.entity';
 import { Mail } from '../src/modules/mail/entities/mail.entity';
@@ -97,6 +99,7 @@ describe('Création et modification de produit (PostgreSQL + HTTP)', () => {
             Box,
             ProfileProduct,
             ProductChange,
+            AdminAuditLog,
           ],
           migrations: [
             CreateGoogleAccountsAndSessions1793109589589,
@@ -109,6 +112,7 @@ describe('Création et modification de produit (PostgreSQL + HTTP)', () => {
             AddIngredientAliases1795651200000,
             AddProductCreation1795737600000,
             AddProductUpdate1795824000000,
+            CreateAdminAuditLogs1795910400000,
           ],
           migrationsRun: true,
           synchronize: false,
@@ -227,6 +231,11 @@ describe('Création et modification de produit (PostgreSQL + HTTP)', () => {
       baseId,
       flavorId,
     ]);
+    expect(
+      await db.getRepository(AdminAuditLog).findOneByOrFail({
+        resourceId: product.id,
+      }),
+    ).toMatchObject({ actorId: userId, action: 'PRODUCT_CREATED' });
 
     // Persistance : produit, formats et liens ingrédients, auteur et état de publication
     const stored = await db.getRepository(Product).findOneOrFail({

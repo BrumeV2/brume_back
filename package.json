@@ -27,6 +27,10 @@
     "migration:run:prod": "node node_modules/typeorm/cli.js -d dist/database/data-source.js migration:run",
     "migration:show:prod": "node node_modules/typeorm/cli.js -d dist/database/data-source.js migration:show",
     "email:preview": "ts-node scripts/preview-emails.ts",
+    "admin:grant": "ts-node src/modules/admin-security/admin-access.cli.ts grant",
+    "admin:revoke": "ts-node src/modules/admin-security/admin-access.cli.ts revoke",
+    "admin:grant:prod": "node dist/modules/admin-security/admin-access.cli.js grant",
+    "admin:revoke:prod": "node dist/modules/admin-security/admin-access.cli.js revoke",
     "seed": "ts-node src/database/seeds/catalogue.seed.ts",
     "seed:mock-variants": "ts-node src/database/seeds/mock-variants.seed.ts",
     "seed:reviews": "ts-node src/database/seeds/reviews.seed.ts"

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { QueryFailedError } from 'typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
+import type { AdminAuditService } from '../admin-security/admin-audit.service';
 import { AdminProductsService } from './admin-products.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { Ingredient } from './entities/ingredient.entity';
@@ -53,6 +54,8 @@ function dto(overrides: Partial<CreateProductDto> = {}): CreateProductDto {
   };
 }
 
+const audit = { record: jest.fn() } as unknown as AdminAuditService;
+
 describe('AdminProductsService.create', () => {
   const manager = {
     findBy: jest.fn<(entity: unknown, where: unknown) => Promise<unknown[]>>(),
@@ -65,7 +68,10 @@ describe('AdminProductsService.create', () => {
       work(manager as unknown as EntityManager),
     ),
   };
-  const service = new AdminProductsService(dataSource as unknown as DataSource);
+  const service = new AdminProductsService(
+    dataSource as unknown as DataSource,
+    audit,
+  );
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -212,7 +218,10 @@ describe('AdminProductsService.update', () => {
       work(manager as unknown as EntityManager),
     ),
   };
-  const service = new AdminProductsService(dataSource as unknown as DataSource);
+  const service = new AdminProductsService(
+    dataSource as unknown as DataSource,
+    audit,
+  );
   const update = (body: object) =>
     service.update(PRODUCT_ID, { version: 3, ...body }, USER_ID);
 

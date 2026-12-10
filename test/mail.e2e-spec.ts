@@ -14,6 +14,8 @@ import { MailConfig } from '../src/config/mail.config';
 import { CreateGoogleAccountsAndSessions1793109589589 } from '../src/database/migrations/1793109589589-CreateGoogleAccountsAndSessions';
 import { ReplaceAddressesWithProfiles1793280000000 } from '../src/database/migrations/1793280000000-ReplaceAddressesWithProfiles';
 import { CreateEmailNotificationsAndPasswordAccounts1795100000000 } from '../src/database/migrations/1795100000000-CreateEmailNotificationsAndPasswordAccounts';
+import { CreateAdminAuditLogs1795910400000 } from '../src/database/migrations/1795910400000-CreateAdminAuditLogs';
+import { AdminAuditLog } from '../src/modules/admin-security/entities/admin-audit-log.entity';
 import { AuthModule } from '../src/modules/auth/auth.module';
 import { AccountToken } from '../src/modules/auth/entities/account-token.entity';
 import { AuthRateLimit } from '../src/modules/auth/entities/auth-rate-limit.entity';
@@ -134,12 +136,14 @@ describe('T-008 — comptes et emails transactionnels (PostgreSQL + HTTP)', () =
             AuthRateLimit,
             OAuthTransaction,
             Mail,
+            AdminAuditLog,
           ],
           migrations: [
             AddGenericEmailKind1795120000000,
             CreateGoogleAccountsAndSessions1793109589589,
             ReplaceAddressesWithProfiles1793280000000,
             CreateEmailNotificationsAndPasswordAccounts1795100000000,
+            CreateAdminAuditLogs1795910400000,
           ],
           migrationsRun: true,
           synchronize: false,
