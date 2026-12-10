@@ -175,7 +175,7 @@ export class ProductsService {
   async findOne(id: string): Promise<ProductDetailDto> {
     const product = await readStock(() =>
       this.productsRepository.findOne({
-        where: { id, published: true },
+        where: { id, published: true, archived: false },
         relations: { ingredients: true, formats: true },
       }),
     );
@@ -213,7 +213,11 @@ export class ProductsService {
   async findSimilar(id: string): Promise<CatalogueProductDto[]> {
     if (
       !(await readStock(() =>
-        this.productsRepository.existsBy({ id, published: true }),
+        this.productsRepository.existsBy({
+          id,
+          published: true,
+          archived: false,
+        }),
       ))
     ) {
       throw new NotFoundException();
@@ -229,6 +233,7 @@ export class ProductsService {
        JOIN products target ON target.id = $1
        WHERE candidate.id <> target.id
          AND candidate.published
+         AND NOT candidate.archived
          AND EXISTS (
            SELECT 1 FROM product_formats format
            WHERE format."productId" = candidate.id AND format.stock > 0
@@ -283,11 +288,12 @@ export class ProductsService {
       .setParameter('reviewType', ProfileProductType.REVIEW);
   }
 
-  // Point d'entrée de toutes les lectures publiques en query builder
+  // Point d'entrée de toutes les lectures publiques en query builder :
+  // publiés et non archivés (US-082)
   private publishedProducts() {
     return this.productsRepository
       .createQueryBuilder('product')
-      .where('product.published = true');
+      .where('product.published = true AND product.archived = false');
   }
 
   // Charge les ingrédients des produits et conserve l'ordre des lignes reçues

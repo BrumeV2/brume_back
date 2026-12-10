@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { Box } from '../products/entities/box.entity';
 import { ProductFormat } from '../products/entities/product-format.entity';
+import { isOnSale } from '../products/entities/product.entity';
 import { Packaging } from '../products/enums/packaging.enum';
 import { CartCacheService } from './cart-cache.service';
 import { CartPricingService } from './cart-pricing.service';
@@ -37,6 +38,20 @@ function slugify(text: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)+/g, '');
+}
+
+// Une référence n'est vendable que si son produit est publié et non archivé (US-082)
+function isFormatOnSale(format: ProductFormat): boolean {
+  return !format.product || isOnSale(format.product);
+}
+
+// 409 du contrat (API.md) : référence retirée de la vente, aucun achat possible
+function productUnavailable(format: ProductFormat) {
+  return new ConflictException({
+    code: 'PRODUCT_UNAVAILABLE',
+    message: 'Ce produit n est plus disponible à la vente.',
+    details: [{ variantId: format.id, sku: format.sku }],
+  });
 }
 
 function formatPriceEuros(cents: number): string {
@@ -193,7 +208,8 @@ export class CartService {
           relations: { product: true },
         });
 
-        if (!format || (format.product && format.product.published === false)) {
+        // Produit dépublié ou archivé (US-082) : la ligne bloque la commande
+        if (!format || !isFormatOnSale(format)) {
           const sku = format
             ? `PF-${format.packaging.toUpperCase()}-${format.quantity}G`
             : item.formatId;
@@ -365,6 +381,14 @@ export class CartService {
         });
       }
 
+      // Ligne d'un produit retiré de la vente : seule la suppression reste possible
+      if (!isFormatOnSale(format)) {
+        this.logger.warn(
+          `Modification refusee sur le panier ${cartId} : format ${format.id} hors vente`,
+        );
+        throw productUnavailable(format);
+      }
+
       if (dto.quantity > format.stock) {
         const sku =
           format.product?.typeTea && format.quantity
@@ -461,10 +485,10 @@ export class CartService {
         relations: { product: true },
       });
 
-      if (!format) {
+      if (!format || !isFormatOnSale(format)) {
         warnings.push({
           code: 'PRODUCT_UNAVAILABLE',
-          sku: formatId,
+          sku: format?.sku ?? formatId,
           message: 'Produit retiré du catalogue.',
         });
         continue;
@@ -548,6 +572,14 @@ export class CartService {
         code: 'PRODUCT_FORMAT_NOT_FOUND',
         message: 'Variante de produit introuvable.',
       });
+    }
+
+    // US-082 : aucun nouvel achat d'un produit archivé (ou non publié)
+    if (!isFormatOnSale(format)) {
+      this.logger.warn(
+        `Ajout refuse sur le panier ${cartId} : format ${format.id} hors vente`,
+      );
+      throw productUnavailable(format);
     }
 
     // Contrôle serveur anti-falsification du prix
@@ -859,8 +891,18 @@ export class CartService {
           ? `PF-${format.packaging.toUpperCase()}-${format.quantity}G`
           : 'PF-UNKNOWN';
 
-        const isOutOfStock = format ? item.quantity > format.stock : true;
-        if (isOutOfStock) {
+        // Produit retiré de la vente (US-082) : la ligne reste affichée pour que le
+        // client la retire, mais elle n'est plus achetable
+        const onSale = format ? isFormatOnSale(format) : false;
+        if (format && !onSale) {
+          warnings.push({
+            code: 'PRODUCT_UNAVAILABLE',
+            sku,
+            message: `${productName} n est plus disponible à la vente.`,
+          });
+        }
+        const isOutOfStock = !format || !onSale || item.quantity > format.stock;
+        if (isOutOfStock && (!format || onSale)) {
           warnings.push({
             code: 'OUT_OF_STOCK',
             sku,

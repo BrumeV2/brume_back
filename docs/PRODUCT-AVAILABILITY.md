@@ -21,7 +21,7 @@ L'état du produit regroupe ses formats : IN_STOCK si l'un est IN_STOCK, sinon L
 
 Le booléen du produit ou du format dans le catalogue et la fiche concerne **une unité**. Pour une quantité précise, utiliser le contrôle ci-dessous. La quantité commandée est distincte du grammage du format.
 
-Le modèle actuel n'a pas de statut de retrait de vente ou d'archivage du produit/format. Ce changement n'invente pas de statut supplémentaire. Si ces règles sont introduites, le service devra les appliquer avant d'autoriser une commande.
+Depuis US-082, un produit archivé ou non publié n'est plus en vente : le contrôle de disponibilité et `assertOrderable` répondent `404 NOT_FOUND` pour ses formats (voir [`PRODUCT-ARCHIVE.md`](PRODUCT-ARCHIVE.md)).
 
 ## Contrôle public d'une quantité
 

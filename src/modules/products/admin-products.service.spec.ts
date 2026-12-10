@@ -410,3 +410,130 @@ describe('AdminProductsService.update', () => {
     expect(manager.save).not.toHaveBeenCalled();
   });
 });
+
+describe('AdminProductsService.archive (US-082)', () => {
+  const PRODUCT_ID = '00000000-0000-4000-8000-0000000000c1';
+  const FORMAT_ID = '00000000-0000-4000-8000-0000000000f2';
+  const ARCHIVED_AT = new Date('2026-12-10T12:00:00Z');
+
+  const stored = (archived: boolean, version: number): Product =>
+    ({
+      id: PRODUCT_ID,
+      name: 'Assam',
+      description: null,
+      origin: 'Inde',
+      typeTea: 'noir',
+      image: null,
+      howMuchCaffeine: CaffeineLevel.HIGH,
+      moment: ConsumptionMoment.MORNING,
+      published: true,
+      archived,
+      archivedAt: archived ? ARCHIVED_AT : null,
+      archivedById: archived ? USER_ID : null,
+      version,
+      createdById: USER_ID,
+      ingredients: [ingredient(BASE_ID, 'Thé noir Assam', IngredientType.BASE)],
+      formats: [
+        {
+          id: FORMAT_ID,
+          sku: 'ASSAM-BAG-50',
+          packaging: Packaging.BAG,
+          quantity: 50,
+          price: 590,
+          stock: 4,
+        },
+      ],
+      createdAt: new Date('2026-11-01T10:00:00Z'),
+      updatedAt: new Date('2026-11-01T10:00:00Z'),
+    }) as unknown as Product;
+
+  const manager = {
+    findOne: jest.fn<(entity: unknown, options: unknown) => Promise<unknown>>(),
+    findOneOrFail:
+      jest.fn<(entity: unknown, options: unknown) => Promise<unknown>>(),
+    update:
+      jest.fn<
+        (entity: unknown, where: unknown, values: unknown) => Promise<unknown>
+      >(),
+    create: jest.fn((_entity: unknown, data: object) => ({ ...data })),
+    save: jest.fn((entity: unknown) => Promise.resolve(entity)),
+    delete: jest.fn(),
+    remove: jest.fn(),
+  };
+  const dataSource = {
+    transaction: jest.fn((work: (manager: EntityManager) => Promise<unknown>) =>
+      work(manager as unknown as EntityManager),
+    ),
+  };
+  const service = new AdminProductsService(dataSource as unknown as DataSource);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    manager.update.mockResolvedValue({ affected: 1 });
+  });
+
+  it('verrouille, archive, incrémente la version et journalise la transition', async () => {
+    manager.findOne.mockResolvedValue({
+      id: PRODUCT_ID,
+      version: 3,
+      archived: false,
+    });
+    manager.findOneOrFail.mockResolvedValue(stored(true, 4));
+
+    const result = await service.archive(PRODUCT_ID, USER_ID);
+
+    expect(manager.findOne).toHaveBeenCalledWith(
+      Product,
+      expect.objectContaining({ lock: { mode: 'pessimistic_write' } }),
+    );
+    const [entity, where, values] = manager.update.mock.calls[0];
+    expect(entity).toBe(Product);
+    expect(where).toEqual({ id: PRODUCT_ID });
+    expect(values).toMatchObject({
+      archived: true,
+      archivedById: USER_ID,
+      version: 4,
+    });
+    expect((values as { archivedAt: unknown }).archivedAt).toBeInstanceOf(Date);
+    expect(manager.save).toHaveBeenCalledWith({
+      productId: PRODUCT_ID,
+      userId: USER_ID,
+      version: 4,
+      changes: [{ field: 'archived', from: false, to: true }],
+    });
+    // rien n'est supprimé : formats et références restent en place
+    expect(manager.delete).not.toHaveBeenCalled();
+    expect(manager.remove).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      archived: true,
+      archivedAt: ARCHIVED_AT,
+      archivedById: USER_ID,
+      version: 4,
+      formats: [{ id: FORMAT_ID, sku: 'ASSAM-BAG-50' }],
+    });
+  });
+
+  it('est idempotent : un produit déjà archivé ne change pas', async () => {
+    manager.findOne.mockResolvedValue({
+      id: PRODUCT_ID,
+      version: 4,
+      archived: true,
+    });
+    manager.findOneOrFail.mockResolvedValue(stored(true, 4));
+
+    const result = await service.archive(PRODUCT_ID, USER_ID);
+
+    expect(manager.update).not.toHaveBeenCalled();
+    expect(manager.save).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ archived: true, version: 4 });
+  });
+
+  it('renvoie 404 pour un produit inconnu sans rien écrire', async () => {
+    manager.findOne.mockResolvedValue(null);
+    await expect(service.archive(PRODUCT_ID, USER_ID)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(manager.update).not.toHaveBeenCalled();
+    expect(manager.save).not.toHaveBeenCalled();
+  });
+});

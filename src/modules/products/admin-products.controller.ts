@@ -2,6 +2,8 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -130,6 +132,22 @@ export class AdminProductsController {
     @Body() dto: UpdateProductDto,
   ) {
     return this.adminProducts.update(id, dto, userId);
+  }
+
+  @Post(':id/archive')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Archiver un produit : retrait de la vente sans suppression (US-082)',
+    description:
+      'Le produit disparaît du catalogue, de la fiche, des similaires et des filtres ; il ne peut plus être ajouté au panier et les paniers qui le contiennent sont bloqués à la revalidation. Formats, journal et historique de stock sont conservés : les commandes passées gardent leurs références. Idempotent : archiver un produit déjà archivé renvoie 200 sans nouvelle version ni entrée de journal.',
+  })
+  @IdParam()
+  @CsrfHeader()
+  @ApiOkResponse({ type: AdminProductDto })
+  @ApiResponse({ status: 404, type: ApiErrorDto, description: 'NOT_FOUND' })
+  archive(@Param('id', uuid) id: string, @CurrentUser('id') userId: string) {
+    return this.adminProducts.archive(id, userId);
   }
 
   @Get(':id/changes')

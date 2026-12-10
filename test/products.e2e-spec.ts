@@ -29,6 +29,7 @@ import { AddIngredientAliases1795651200000 } from '../src/database/migrations/17
 import { AddProductCreation1795737600000 } from '../src/database/migrations/1795737600000-AddProductCreation';
 import { AddProductUpdate1795824000000 } from '../src/database/migrations/1795824000000-AddProductUpdate';
 import { AddStockMovements1795910400000 } from '../src/database/migrations/1795910400000-AddStockMovements';
+import { AddProductArchive1795996800000 } from '../src/database/migrations/1795996800000-AddProductArchive';
 import { IngredientListItemDto } from '../src/modules/products/dto/ingredient-list-item.dto';
 import { AuthModule } from '../src/modules/auth/auth.module';
 import { AuthRateLimit } from '../src/modules/auth/entities/auth-rate-limit.entity';
@@ -120,6 +121,7 @@ describe('Catalogue produits (PostgreSQL + HTTP)', () => {
             AddProductCreation1795737600000,
             AddProductUpdate1795824000000,
             AddStockMovements1795910400000,
+            AddProductArchive1795996800000,
           ],
           migrationsRun: true,
           synchronize: false,

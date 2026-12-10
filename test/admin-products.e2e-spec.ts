@@ -19,7 +19,11 @@ import { AddProductUpdate1795824000000 } from '../src/database/migrations/179582
 import { CreateAdminAuditLogs1795910400000 } from '../src/database/migrations/1795910400000-CreateAdminAuditLogs';
 import { AdminAuditLog } from '../src/modules/admin-security/entities/admin-audit-log.entity';
 import { AddStockMovements1795910400000 } from '../src/database/migrations/1795910400000-AddStockMovements';
+import { AddProductArchive1795996800000 } from '../src/database/migrations/1795996800000-AddProductArchive';
 import { AuthModule } from '../src/modules/auth/auth.module';
+import { CartModule } from '../src/modules/cart/cart.module';
+import type { CartResponseDto } from '../src/modules/cart/dto/cart-response.dto';
+import type { CartValidationResponseDto } from '../src/modules/cart/dto/cart-validation-response.dto';
 import { AccountToken } from '../src/modules/auth/entities/account-token.entity';
 import { Mail } from '../src/modules/mail/entities/mail.entity';
 import { AuthRateLimit } from '../src/modules/auth/entities/auth-rate-limit.entity';
@@ -51,7 +55,8 @@ interface ErrorBody {
   details?: { field: string; constraints: string[] }[];
 }
 
-// US-080 et US-081 : création et modification de produit en back-office (PostgreSQL + HTTP)
+// US-080, US-081, US-005 et US-082 : création, modification, stock et archivage
+// de produit en back-office (PostgreSQL + HTTP)
 describe('Création et modification de produit (PostgreSQL + HTTP)', () => {
   let app: INestApplication<App>;
   let db: DataSource;
@@ -121,6 +126,7 @@ describe('Création et modification de produit (PostgreSQL + HTTP)', () => {
             AddProductUpdate1795824000000,
             CreateAdminAuditLogs1795910400000,
             AddStockMovements1795910400000,
+            AddProductArchive1795996800000,
           ],
           migrationsRun: true,
           synchronize: false,
@@ -128,6 +134,7 @@ describe('Création et modification de produit (PostgreSQL + HTTP)', () => {
         }),
         AuthModule,
         ProductsModule,
+        CartModule,
       ],
     }).compile();
     app = fixture.createNestApplication();
@@ -996,6 +1003,216 @@ describe('Création et modification de produit (PostgreSQL + HTTP)', () => {
         { field: 'formats.0.stock', constraints: ['useStockAdjustment'] },
       ]);
       expect(await state()).toMatchObject({ stock: 3, movements: 1 });
+    });
+  });
+
+  describe('US-082 : archivage', () => {
+    let product: AdminProductDto;
+    let bag: AdminProductDto['formats'][number];
+
+    const archive = (
+      id = product.id,
+      cookie: string | null = sessionCookie,
+      csrf = true,
+    ) => {
+      let call = request(app.getHttpServer())
+        .post(`/api/admin/products/${id}/archive`)
+        .set('Origin', origin);
+      if (csrf) call = call.set('X-CSRF-Protection', '1');
+      return cookie ? call.set('Cookie', cookie) : call;
+    };
+
+    // Panier invité isolé, identifié par l'en-tête X-Cart-Id
+    const cart = (cartId: string) => ({
+      add: (formatId: string, quantity = 1) =>
+        request(app.getHttpServer())
+          .post('/api/cart/items')
+          .set('Origin', origin)
+          .set('X-CSRF-Protection', '1')
+          .set('X-Cart-Id', cartId)
+          .send({ formatId, quantity }),
+      validate: () =>
+        request(app.getHttpServer())
+          .post('/api/cart/validate')
+          .set('Origin', origin)
+          .set('X-CSRF-Protection', '1')
+          .set('X-Cart-Id', cartId),
+    });
+
+    // État complet en base : ligne produit, formats, journal, historique de stock
+    const state = async (id = product.id) => {
+      const formats = await db
+        .getRepository(ProductFormat)
+        .find({ where: { product: { id } }, order: { sku: 'ASC' } });
+      return {
+        product: await db.getRepository(Product).findOneBy({ id }),
+        formats: formats.map(({ id, sku, price, stock }) => ({
+          id,
+          sku,
+          price,
+          stock,
+        })),
+        changes: await db
+          .getRepository(ProductChange)
+          .countBy({ productId: id }),
+        movements: Number(
+          (
+            await db.query<{ n: string }[]>(
+              'SELECT count(*) AS n FROM stock_movements m JOIN product_formats f ON f.id = m."formatId" WHERE f."productId" = $1',
+              [id],
+            )
+          )[0].n,
+        ),
+      };
+    };
+
+    beforeEach(async () => {
+      const sku = `ARC-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      product = (
+        await post(
+          payload({
+            name: 'Assam à archiver',
+            published: true,
+            formats: [
+              {
+                sku: `${sku}-BAG`,
+                packaging: 'bag',
+                quantity: 100,
+                price: 1290,
+                stock: 8,
+              },
+              {
+                sku: `${sku}-TIN`,
+                packaging: 'tin',
+                quantity: 150,
+                price: 2490,
+                stock: 2,
+              },
+            ],
+          }),
+        ).expect(201)
+      ).body as AdminProductDto;
+      [bag] = product.formats;
+      expect(product).toMatchObject({ archived: false, archivedAt: null });
+    });
+
+    it('archive un produit déjà vendu : références conservées, nouveaux achats bloqués', async () => {
+      // Avant l'archivage : un client a le produit dans son panier (achat en cours)
+      const cartId = `cart-${product.id}`;
+      await cart(cartId).add(bag.id, 2).expect(201);
+      expect((await cart(cartId).validate().expect(200)).body).toMatchObject({
+        valid: true,
+      });
+      expect(await catalogueIds()).toContain(product.id);
+      const before = await state();
+
+      const archived = (await archive().expect(200)).body as AdminProductDto;
+      expect(archived).toMatchObject({
+        id: product.id,
+        archived: true,
+        archivedById: userId,
+        published: true,
+        version: 2,
+      });
+      expect(archived.archivedAt).not.toBeNull();
+
+      // Rien n'est supprimé : produit, formats (id, sku, prix, stock), journal et
+      // historique de stock restent lisibles pour tracer les commandes passées
+      const after = await state();
+      expect(after.product).not.toBeNull();
+      expect(after.formats).toEqual(before.formats);
+      expect(after.movements).toBe(before.movements);
+      expect(after.changes).toBe(before.changes + 1);
+      const adminView = (
+        await request(app.getHttpServer())
+          .get(`/api/admin/products/${product.id}`)
+          .set('Cookie', sessionCookie)
+          .expect(200)
+      ).body as AdminProductDto;
+      expect(adminView.formats).toEqual(product.formats);
+      expect(adminView.archived).toBe(true);
+      const journal = (
+        await request(app.getHttpServer())
+          .get(`/api/admin/products/${product.id}/changes`)
+          .set('Cookie', sessionCookie)
+          .expect(200)
+      ).body as ProductChangeDto[];
+      expect(journal[0]).toMatchObject({
+        version: 2,
+        userId,
+        changes: [{ field: 'archived', from: false, to: true }],
+      });
+      await request(app.getHttpServer())
+        .get(
+          `/api/admin/products/${product.id}/formats/${bag.id}/stock-movements`,
+        )
+        .set('Cookie', sessionCookie)
+        .expect(200);
+
+      // Côté public : absent du catalogue, fiche et disponibilité en 404
+      expect(await catalogueIds()).not.toContain(product.id);
+      await request(app.getHttpServer())
+        .get(`/api/products/${product.id}`)
+        .expect(404);
+      await request(app.getHttpServer())
+        .get(`/api/products/${product.id}/similar`)
+        .expect(404);
+      await request(app.getHttpServer())
+        .get(`/api/products/${product.id}/formats/${bag.id}/availability`)
+        .expect(404);
+
+      // Nouvel achat refusé
+      const refused = await cart(`new-${cartId}`).add(bag.id).expect(409);
+      expect(refused.body).toMatchObject({
+        code: 'PRODUCT_UNAVAILABLE',
+        details: [{ variantId: bag.id, sku: bag.sku }],
+      });
+
+      // Panier ancien : revalidé et bloqué, la ligne reste à retirer
+      const revalidated = (await cart(cartId).validate().expect(200))
+        .body as CartValidationResponseDto;
+      expect(revalidated).toMatchObject({ valid: false, status: 'blocked' });
+      expect(revalidated.warnings).toContainEqual(
+        expect.objectContaining({ code: 'PRODUCT_UNAVAILABLE' }),
+      );
+      const current = (
+        await request(app.getHttpServer())
+          .get('/api/cart')
+          .set('X-Cart-Id', cartId)
+          .expect(200)
+      ).body as CartResponseDto;
+      expect(current.items).toHaveLength(1);
+    });
+
+    it('archive de façon idempotente, y compris en concurrence', async () => {
+      const responses = await Promise.all([archive(), archive()]);
+      expect(responses.map((r) => r.status)).toEqual([200, 200]);
+      const first = await state();
+      // une seule transition : une version et une entrée de journal
+      expect(first.product).toMatchObject({ archived: true, version: 2 });
+      expect(first.changes).toBe(1);
+
+      // nouvel archivage : même réponse, aucune écriture
+      const again = (await archive().expect(200)).body as AdminProductDto;
+      expect(again).toMatchObject({
+        archived: true,
+        version: 2,
+        archivedAt: first.product!.archivedAt!.toISOString(),
+      });
+      expect(await state()).toEqual(first);
+    });
+
+    it('refuse l’archivage à un client, sans session ou sans CSRF, sans rien écrire', async () => {
+      const before = await state();
+      await archive(product.id, null).expect(401);
+      const forbidden = await archive(product.id, customerCookie).expect(403);
+      expect((forbidden.body as ErrorBody).code).toBe('FORBIDDEN');
+      await archive(product.id, sessionCookie, false).expect(403);
+      expect(await state()).toEqual(before);
+      expect(await catalogueIds()).toContain(product.id);
+      // produit inconnu, identifiant invalide
+      await archive('00000000-0000-4000-8000-000000000999').expect(404);
+      await archive('pas-un-uuid').expect(400);
     });
   });
 });

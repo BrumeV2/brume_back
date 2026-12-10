@@ -37,6 +37,20 @@ export class AdminProductDto {
   })
   published!: boolean;
   @ApiProperty({
+    description:
+      'true : retiré de la vente (US-082). L’emporte sur `published` : invisible côté public, refusé au panier. Formats et historiques conservés.',
+  })
+  archived!: boolean;
+  @ApiProperty({ type: Date, nullable: true })
+  archivedAt!: Date | null;
+  @ApiProperty({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    description: 'Compte à l’origine de l’archivage.',
+  })
+  archivedById!: string | null;
+  @ApiProperty({
     type: 'integer',
     description:
       'Version courante, à renvoyer telle quelle dans PATCH (concurrence optimiste).',

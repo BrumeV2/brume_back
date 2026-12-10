@@ -198,6 +198,63 @@ export class AdminProductsService {
     return { product: saved, changes };
   }
 
+  // US-082 : retire le produit de la vente sans rien supprimer. La ligne est verrouillée
+  // le temps de la transition : de deux archivages simultanés, un seul produit une
+  // version et une entrée de journal. Archiver un produit déjà archivé ne change rien
+  // (idempotent) : même réponse, ni version ni journal supplémentaires.
+  // Formats (id, sku), journal et mouvements de stock restent en place : une commande
+  // passée garde ses références. Les paniers sont revalidés à leur prochaine lecture.
+  async archive(id: string, userId: string): Promise<AdminProductDto> {
+    const { product, archived } = await this.dataSource.transaction(
+      async (manager) => {
+        const locked = await manager.findOne(Product, {
+          select: { id: true, version: true, archived: true },
+          where: { id },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!locked) throw productNotFound();
+
+        let archived = false;
+        if (!locked.archived) {
+          const version = locked.version + 1;
+          await manager.update(
+            Product,
+            { id },
+            {
+              archived: true,
+              archivedAt: new Date(),
+              archivedById: userId,
+              version,
+            },
+          );
+          await manager.save(
+            manager.create(ProductChange, {
+              productId: id,
+              userId,
+              version,
+              changes: [{ field: 'archived', from: false, to: true }],
+            }),
+          );
+          archived = true;
+        }
+        const product = await manager.findOneOrFail(Product, {
+          where: { id },
+          relations: { formats: true, ingredients: true },
+        });
+        return { product, archived };
+      },
+    );
+    if (archived)
+      this.logger.log(
+        `Produit archivé id=${product.id} version=${product.version} formats=${product.formats.length} par utilisateur=${userId}`,
+      );
+    else
+      this.logger.log(
+        `Archivage sans effet id=${product.id} : déjà archivé (utilisateur=${userId})`,
+      );
+    return toAdminProductDto(product);
+  }
+
   private async insert(
     manager: EntityManager,
     dto: CreateProductDto,
@@ -415,6 +472,9 @@ export function toAdminProductDto(product: Product): AdminProductDto {
     howMuchCaffeine: product.howMuchCaffeine,
     moment: product.moment,
     published: product.published,
+    archived: product.archived,
+    archivedAt: product.archivedAt,
+    archivedById: product.archivedById,
     version: product.version,
     ingredients: [...product.ingredients]
       .sort(

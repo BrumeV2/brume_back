@@ -44,7 +44,12 @@ export class AvailabilityService {
     }
     const format = await readStock(() =>
       (manager?.getRepository(ProductFormat) ?? this.formats).findOne({
-        where: { id: formatId, product: { id: productId } },
+        // Un produit hors vente (brouillon ou archivé, US-082) n'est pas consultable
+        // publiquement et ne peut pas être commandé : 404 comme un format absent.
+        where: {
+          id: formatId,
+          product: { id: productId, published: true, archived: false },
+        },
         relations: { product: true },
       }),
     );
