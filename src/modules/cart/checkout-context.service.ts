@@ -17,6 +17,18 @@ import { CheckoutContext } from './interfaces/checkout-context.interface';
 
 const DEFAULT_CONTEXT_TTL_MS = 2 * 60 * 60 * 1000; // 2 heures (D-011)
 
+const itemsKey = (items: CartItemResponseDto[]) =>
+  JSON.stringify(
+    items.map((i) => [
+      i.itemType,
+      i.formatId ?? i.variantId ?? null,
+      i.boxId ?? null,
+      i.giftCard ?? null,
+      i.quantity,
+      i.unitPriceCents,
+    ]),
+  );
+
 @Injectable()
 export class CheckoutContextService implements OnModuleDestroy, OnModuleInit {
   private readonly logger = new Logger(CheckoutContextService.name);
@@ -179,7 +191,9 @@ export class CheckoutContextService implements OnModuleDestroy, OnModuleInit {
         existing.itemsTotalCents === params.itemsTotalCents &&
         existing.itemsCount === params.itemsCount &&
         existing.discrepancies.length === params.discrepancies.length &&
-        existing.warnings.length === params.warnings.length;
+        existing.warnings.length === params.warnings.length &&
+        // Same totals with a swapped variant must still bump the version (US-027 offers).
+        itemsKey(existing.items) === itemsKey(params.items);
 
       if (isIdentical) {
         this.logger.debug(

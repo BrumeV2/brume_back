@@ -1063,6 +1063,138 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /checkout/{contextId}/shipping-offers:
+    parameters:
+      - name: contextId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+        description: checkoutContextId retourné par POST /cart/validate pour le client authentifié.
+    get:
+      tags: [checkout]
+      operationId: getCheckoutShippingOffers
+      summary: Offres et sélection courantes, sans appel transporteur (US-027)
+      description: |
+        Ne renvoie que des offres valides pour le panier confirmé et l'adresse actuels.
+        Offres expirées ou calculées pour un autre contexte : status REFRESH_REQUIRED, offers [], shippingCents null.
+      responses:
+        '200':
+          description: État de livraison du checkout.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShippingOffersResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [checkout]
+      operationId: refreshCheckoutShippingOffers
+      summary: Calculer les offres auprès de Shippo (mode test) si nécessaire (US-027)
+      description: |
+        Idempotent : tant que les offres stockées sont valides, aucun appel Shippo et la sélection est conservée.
+        Poids = grammage catalogue × quantité + tare configurée ; dimensions = colis standard configuré.
+        Montant facturé = tarif Shippo EUR, 0 dès le seuil D-008 de livraison offerte.
+        200 NO_OFFERS = aucune offre réelle ; une panne fournisseur est toujours un 503.
+        Avec bearer valide, les en-têtes CSRF sont facultatifs.
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: { type: string, format: uri }
+        - name: X-CSRF-Protection
+          in: header
+          required: true
+          schema: { type: string, enum: ['1'] }
+      responses:
+        '200':
+          description: Offres disponibles (AVAILABLE) ou aucune (NO_OFFERS).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShippingOffersResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: CART_EMPTY, CART_CHANGED (revalider le panier), CHECKOUT_NOT_EDITABLE ou SHIPPING_CONTEXT_CHANGED (modifié pendant le calcul).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: SHIPPING_ADDRESS_REQUIRED, SHIPPING_ZONE_NOT_SERVED ou SHIPPING_PARCEL_UNAVAILABLE (article sans poids catalogue).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: RATE_LIMITED, plus de 10 calculs Shippo en 10 minutes pour ce checkout.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: SHIPPING_PROVIDER_UNAVAILABLE ou SHIPPING_CONFIGURATION_INVALID.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /checkout/{contextId}/shipping-method:
+    parameters:
+      - name: contextId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [checkout]
+      operationId: selectCheckoutShippingOffer
+      summary: Sélectionner une offre de livraison (US-027)
+      description: |
+        Seul offerId est accepté ; montant et devise viennent du serveur (toute autre propriété : 400).
+        Resélectionner la même offre est idempotent.
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: { type: string, format: uri }
+        - name: X-CSRF-Protection
+          in: header
+          required: true
+          schema: { type: string, enum: ['1'] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [offerId]
+              properties:
+                offerId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Sélection enregistrée, total mis à jour.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShippingOffersResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: CART_EMPTY, CART_CHANGED, CHECKOUT_NOT_EDITABLE ou SHIPPING_CONTEXT_CHANGED (recharger les offres).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '410':
+          description: SHIPPING_OFFER_EXPIRED (recharger les offres).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: SHIPPING_OFFER_INVALID (offre inconnue pour ce checkout).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /checkout/quote:
     post:
       tags: [checkout]
@@ -2055,6 +2187,34 @@ components:
           type: array
           items: { type: string, enum: [ADDRESS_VALIDATION_UNAVAILABLE] }
         updatedAt: { type: string, format: date-time, nullable: true }
+    ShippingOffer:
+      type: object
+      required: [id, carrier, serviceCode, serviceName, amountCents, currency, estimatedDays, durationTerms, expiresAt]
+      properties:
+        id: { type: string, format: uuid, description: Identifiant opaque Brume (jamais l'identifiant Shippo). }
+        carrier: { type: string, example: Colissimo }
+        serviceCode: { type: string, example: colissimo_home }
+        serviceName: { type: string, example: Domicile }
+        amountCents: { type: integer, example: 1005, description: Montant facturé TTC en centimes. }
+        currency: { type: string, enum: [EUR] }
+        estimatedDays: { type: integer, nullable: true, description: null si le transporteur ne le fournit pas. }
+        durationTerms: { type: string, nullable: true }
+        expiresAt: { type: string, format: date-time }
+    ShippingOffersResponse:
+      type: object
+      required: [checkoutContextId, status, offers, selectedOfferId, requiresSelection, expiresAt, itemsTotalCents, shippingCents, totalCents]
+      properties:
+        checkoutContextId: { type: string, format: uuid }
+        status: { type: string, enum: [REFRESH_REQUIRED, AVAILABLE, NO_OFFERS] }
+        offers:
+          type: array
+          items: { $ref: '#/components/schemas/ShippingOffer' }
+        selectedOfferId: { type: string, format: uuid, nullable: true }
+        requiresSelection: { type: boolean }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        itemsTotalCents: { type: integer, example: 3600 }
+        shippingCents: { type: integer, nullable: true, example: 1005 }
+        totalCents: { type: integer, example: 4605, description: itemsTotalCents + shippingCents (0 si aucune offre valide sélectionnée). }
     AddressInput:
       type: object
       additionalProperties: false
