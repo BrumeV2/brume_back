@@ -28,6 +28,7 @@
     "migration:show:prod": "node node_modules/typeorm/cli.js -d dist/database/data-source.js migration:show",
     "email:preview": "ts-node scripts/preview-emails.ts",
     "seed": "ts-node src/database/seeds/catalogue.seed.ts",
+    "seed:mock-variants": "ts-node src/database/seeds/mock-variants.seed.ts",
     "seed:reviews": "ts-node src/database/seeds/reviews.seed.ts"
   },
   "dependencies": {

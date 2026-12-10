@@ -1,3 +1,4 @@
+import { Checkout } from './entities/checkout.entity';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
@@ -10,7 +11,10 @@ import { CartService } from './cart.service';
 import { CheckoutContextService } from './checkout-context.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([ProductFormat, Box]), AuthModule],
+  imports: [
+    TypeOrmModule.forFeature([ProductFormat, Box, Checkout]),
+    AuthModule,
+  ],
   controllers: [CartController],
   providers: [
     CartService,

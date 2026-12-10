@@ -18,6 +18,20 @@ jobs:
   verify:
     name: Lint, Tests et Build
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: brume
+          POSTGRES_PASSWORD: change-me
+          POSTGRES_DB: brume_ci_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U brume -d brume_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       PORT: 3000
       DB_HOST: localhost
@@ -26,6 +40,11 @@ jobs:
       DB_PASSWORD: change-me
       DB_NAME: brume
       CORS_ORIGIN: "*"
+      TEST_DB_HOST: 127.0.0.1
+      TEST_DB_PORT: 5432
+      TEST_DB_USER: brume
+      TEST_DB_PASSWORD: change-me
+      TEST_DB_NAME: brume_ci_test
 
     steps:
       - name: Recuperer le code source
@@ -69,6 +88,9 @@ jobs:
           name: code-coverage-report-back
           path: coverage/
           retention-days: 14
+
+      - name: Tests integration et E2E (PostgreSQL, fournisseurs simules)
+        run: npm run test:e2e -- --runInBand
 
       - name: Verification du build
         run: npm run build

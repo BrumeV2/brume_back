@@ -1,3 +1,4 @@
+import { ShippingModule } from './modules/shipping/shipping.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -31,6 +32,7 @@ import { ProductsModule } from './modules/products/products.module';
     }),
     AuthModule,
     CartModule,
+    ShippingModule,
     ProductsModule,
   ],
   controllers: [AppController],

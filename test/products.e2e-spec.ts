@@ -1253,6 +1253,7 @@ describe('Catalogue produits (PostgreSQL + HTTP)', () => {
           code: 'STOCK_UNAVAILABLE',
           message: 'Stock momentanément non consultable. Réessayez plus tard.',
           path: '/api/products',
+          requestId: expect.any(String) as string,
           timestamp: expect.any(String) as string,
         });
         expect(JSON.stringify(response.body)).not.toMatch(

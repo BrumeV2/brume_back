@@ -153,6 +153,7 @@ export class CartService {
         discrepancies: [],
       });
 
+      await this.checkoutContextService.persist(context);
       this.logger.warn(`Revalidation refusee : le panier ${cartId} est vide`);
       return {
         valid: false,
@@ -302,6 +303,7 @@ export class CartService {
       `Revalidation panier ${cartId} : statut=${status}, valid=${valid}, version=${context.version}, contexte=${context.id}`,
     );
 
+    await this.checkoutContextService.persist(context);
     return {
       valid,
       status,
