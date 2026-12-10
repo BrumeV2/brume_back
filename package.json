@@ -27,6 +27,8 @@
     "migration:run:prod": "node node_modules/typeorm/cli.js -d dist/database/data-source.js migration:run",
     "migration:show:prod": "node node_modules/typeorm/cli.js -d dist/database/data-source.js migration:show",
     "email:preview": "ts-node scripts/preview-emails.ts",
+    "admin:grant": "ts-node scripts/admin-access.ts grant",
+    "admin:revoke": "ts-node scripts/admin-access.ts revoke",
     "seed": "ts-node src/database/seeds/catalogue.seed.ts",
     "seed:reviews": "ts-node src/database/seeds/reviews.seed.ts"
   },

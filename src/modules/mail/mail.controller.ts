@@ -7,10 +7,12 @@ import {
   ForbiddenException,
   Get,
   Injectable,
+  Optional,
   Param,
   ParseUUIDPipe,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -23,7 +25,10 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { AdminAuditService } from '../admin-security/admin-audit.service';
 import { AuthenticatedRequest } from '../auth/session.guard';
 import { Role } from '../users/entities/user.entity';
 import { MailService } from './mail.service';
@@ -50,7 +55,10 @@ export class MailAdminGuard implements CanActivate {
 @UseGuards(MailAdminGuard)
 @Controller('admin/mails')
 export class MailController {
-  constructor(private readonly mail: MailService) {}
+  constructor(
+    private readonly mail: MailService,
+    @Optional() private readonly audit?: AdminAuditService,
+  ) {}
   @Get()
   list(@Query() query: PaginationQueryDto) {
     return this.mail.list(query.page, query.limit);
@@ -83,13 +91,45 @@ export class MailController {
     type: ApiErrorDto,
     description: 'AUTH_UNAVAILABLE',
   })
-  send(@Body() dto: SendMailDto) {
-    return this.mail.sendEmail(dto);
+  async send(
+    @Body() dto: SendMailDto,
+    @CurrentUser('id') actorId: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.mail.sendEmail(dto);
+    if (this.audit) {
+      const requestId = res.getHeader('X-Request-ID');
+      await this.audit.record({
+        actorId: actorId ?? null,
+        action: 'CONTENT_MAIL_QUEUED',
+        resourceType: 'mail',
+        resourceId: result.id,
+        metadata: { status: result.status },
+        requestId: typeof requestId === 'string' ? requestId : null,
+      });
+    }
+    return result;
   }
   @Post(':id/retry')
   @ApiHeader({ name: 'Origin', required: true })
   @ApiHeader({ name: 'X-CSRF-Protection', required: true })
-  retry(@Param('id', ParseUUIDPipe) id: string) {
-    return this.mail.retry(id);
+  async retry(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') actorId: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.mail.retry(id);
+    if (this.audit) {
+      const requestId = res.getHeader('X-Request-ID');
+      await this.audit.record({
+        actorId: actorId ?? null,
+        action: 'CONTENT_MAIL_RETRIED',
+        resourceType: 'mail',
+        resourceId: id,
+        metadata: { status: result.status },
+        requestId: typeof requestId === 'string' ? requestId : null,
+      });
+    }
+    return result;
   }
 }

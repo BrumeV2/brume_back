@@ -19,9 +19,12 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ApiErrorDto } from '../../common/dto/api-error.dto';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { AdminPermission } from '../../common/security/admin-permissions';
 import { Role } from '../users/entities/user.entity';
 import { AdminProductsService } from './admin-products.service';
 import { AdminProductDto, ProductChangeDto } from './dto/admin-product.dto';
@@ -51,12 +54,13 @@ const uuid = new ParseUUIDPipe({ version: '4' });
     'FORBIDDEN : rôle ADMIN requis. CSRF_INVALID : Origin ou X-CSRF-Protection invalide (session par cookie).',
 })
 @Roles(Role.ADMIN)
-@UseGuards(RolesGuard)
+@UseGuards(RolesGuard, PermissionsGuard)
 @Controller('admin/products')
 export class AdminProductsController {
   constructor(private readonly adminProducts: AdminProductsService) {}
 
   @Post()
+  @RequirePermissions(AdminPermission.CATALOG_WRITE)
   @ApiOperation({
     summary: 'Créer un produit avec ses formats (US-080)',
     description:
@@ -80,6 +84,7 @@ export class AdminProductsController {
   }
 
   @Get(':id')
+  @RequirePermissions(AdminPermission.CATALOG_READ)
   @ApiOperation({
     summary: 'Détail back-office d’un produit, brouillon compris (US-081)',
     description: 'Fournit la `version` à renvoyer dans PATCH.',
@@ -92,6 +97,7 @@ export class AdminProductsController {
   }
 
   @Patch(':id')
+  @RequirePermissions(AdminPermission.CATALOG_WRITE)
   @ApiOperation({
     summary:
       'Modifier un produit (US-081), sans effet sur les commandes passées',
@@ -123,6 +129,7 @@ export class AdminProductsController {
   }
 
   @Get(':id/changes')
+  @RequirePermissions(AdminPermission.CATALOG_READ)
   @ApiOperation({
     summary: 'Journal des modifications d’un produit (US-081)',
     description:
