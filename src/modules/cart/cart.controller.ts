@@ -112,7 +112,7 @@ export class CartController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(`Reception POST /cart/items pour la session ${cartId}`);
+    this.logger.debug(`Reception POST /cart/items pour la session ${cartId}`);
     return this.cartService.addItem(cartId, dto);
   }
 
@@ -163,7 +163,7 @@ export class CartController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(
+    this.logger.debug(
       `Reception PATCH /cart/items/${itemId} (quantite: ${dto.quantity}) pour la session ${cartId}`,
     );
     return this.cartService.updateItem(cartId, itemId, dto);
@@ -195,7 +195,7 @@ export class CartController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(
+    this.logger.debug(
       `Reception DELETE /cart/items/${itemId} pour la session ${cartId}`,
     );
     return this.cartService.removeItem(cartId, itemId);
@@ -216,7 +216,7 @@ export class CartController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(
+    this.logger.debug(
       `Reception POST /cart/merge pour la session ${cartId} (${dto.items?.length ?? 0} article(s))`,
     );
     return this.cartService.merge(cartId, dto.items ?? []);
@@ -239,7 +239,9 @@ export class CartController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartValidationResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(`Reception POST /cart/validate pour la session ${cartId}`);
+    this.logger.debug(
+      `Reception POST /cart/validate pour la session ${cartId}`,
+    );
     return this.cartService.validateCart(cartId);
   }
 
@@ -260,7 +262,7 @@ export class CartController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(`Reception GET /cart pour la session ${cartId}`);
+    this.logger.debug(`Reception GET /cart pour la session ${cartId}`);
     return this.cartService.getCart(cartId);
   }
 

@@ -6,6 +6,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { sanitizeStack } from '../logging/log-sanitizer';
 import { requestContext } from '../logging/request-logging';
 
 @Catch()
@@ -46,20 +47,51 @@ export class ApiExceptionFilter implements ExceptionFilter {
       'Service indisponible. Réessayez.',
     ];
     const context = requestContext(request, response);
+    const isUnexpected = !(exception instanceof HttpException);
+    const errorName = exception instanceof Error ? exception.name : undefined;
+    const trace = isUnexpected ? sanitizeStack(exception) : undefined;
     const driverCode = (
       exception as { driverError?: { code?: unknown } } | null
     )?.driverError?.code;
+    const errorCode = safe?.code ?? code;
+    const validationFields =
+      errorCode === 'VALIDATION_ERROR' && Array.isArray(safe?.details)
+        ? safe.details
+            .filter(
+              (item): item is { field: string; constraints?: unknown } =>
+                typeof item === 'object' &&
+                item !== null &&
+                typeof (item as { field?: unknown }).field === 'string',
+            )
+            .map((item) => ({
+              field: item.field,
+              constraints: Array.isArray(item.constraints)
+                ? item.constraints.filter(
+                    (c): c is string => typeof c === 'string',
+                  )
+                : [],
+            }))
+        : undefined;
     const entry = JSON.stringify({
       event: 'HTTP_ERROR',
+      message: isUnexpected
+        ? 'Erreur inattendue lors du traitement de la requete'
+        : `${context.method} ${context.route} refuse (${errorCode})`,
       ...context,
       status,
-      code: safe?.code ?? code,
+      code: errorCode,
+      ...(validationFields?.length ? { validationFields } : {}),
+      ...(isUnexpected && errorName ? { errorName } : {}),
       ...(typeof driverCode === 'string' && /^[A-Z0-9]{5}$/.test(driverCode)
         ? { databaseCode: driverCode }
         : {}),
     });
-    if (status >= 500) this.logger.error(entry);
-    else this.logger.warn(entry);
+    if (status >= 500) {
+      if (trace) this.logger.error(entry, trace);
+      else this.logger.error(entry);
+    } else {
+      this.logger.warn(entry);
+    }
     response.status(status).setHeader('Cache-Control', 'no-store');
     // Do not serialize/log database errors, provider errors, request bodies or query strings.
     response.json({

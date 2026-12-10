@@ -5,6 +5,7 @@ import databaseConfig, {
 } from './database.config';
 import { AuthConfig } from './auth.config';
 import {
+  getOptionalEnv,
   getRequiredEnv,
   getRequiredEnvNumber,
   getRequiredEnvBoolean,
@@ -20,6 +21,7 @@ export {
   databaseConfig,
   getDatabaseConfig,
   AuthConfig,
+  getOptionalEnv,
   getRequiredEnv,
   getRequiredEnvNumber,
   getRequiredEnvBoolean,

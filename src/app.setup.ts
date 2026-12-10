@@ -5,8 +5,13 @@ import { AuthConfig } from './modules/auth/auth.config';
 import { ApiExceptionFilter } from './common/filters/api-exception.filter';
 import type { Express } from 'express';
 import { logRequest } from './common/logging/request-logging';
+import { StructuredLogger } from './common/logging/structured.logger';
 
-export function configureApp(app: INestApplication) {
+export function configureApp(
+  app: INestApplication,
+  logger: StructuredLogger = new StructuredLogger(),
+) {
+  app.useLogger(logger);
   const auth = app.get(AuthConfig);
   const server = app.getHttpAdapter().getInstance() as Express;
   server.set('trust proxy', auth.trustProxyHops);
