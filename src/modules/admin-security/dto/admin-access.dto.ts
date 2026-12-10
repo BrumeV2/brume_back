@@ -12,7 +12,7 @@ export class AdminAccountSummaryDto {
   status!: AccountStatus;
 
   @ApiProperty({ format: 'date-time' })
-  createdAt!: string;
+  createdAt!: Date;
 }
 
 export class AdminAccessChangeResponseDto {

@@ -12,15 +12,17 @@ import { User } from '../../users/entities/user.entity';
 
 export type AuditActorType = 'ADMIN' | 'CLI_SYSTEM';
 
-export type AuditResourceType =
-  | 'product'
-  | 'stock'
-  | 'order'
-  | 'refund'
-  | 'user'
-  | 'content'
-  | 'mail'
-  | 'admin_access';
+export const AUDIT_RESOURCE_TYPES = [
+  'product',
+  'stock',
+  'order',
+  'refund',
+  'user',
+  'content',
+  'mail',
+  'admin_access',
+] as const;
+export type AuditResourceType = (typeof AUDIT_RESOURCE_TYPES)[number];
 
 @Entity('admin_audit_logs')
 @Index('IDX_admin_audit_logs_created_at', ['createdAt'])
