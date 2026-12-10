@@ -16,13 +16,7 @@ import { AdminAuditService } from '../src/modules/admin-security/admin-audit.ser
 import type { AdminAuditLogPageDto } from '../src/modules/admin-security/dto/admin-audit-log.dto';
 import { AdminAuditLog } from '../src/modules/admin-security/entities/admin-audit-log.entity';
 import { AuthModule } from '../src/modules/auth/auth.module';
-import { AccountToken } from '../src/modules/auth/entities/account-token.entity';
-import { AuthRateLimit } from '../src/modules/auth/entities/auth-rate-limit.entity';
-import { OAuthTransaction } from '../src/modules/auth/entities/oauth-transaction.entity';
-import { Session } from '../src/modules/auth/entities/session.entity';
 import { SessionsService } from '../src/modules/auth/sessions.service';
-import { Mail } from '../src/modules/mail/entities/mail.entity';
-import { Profile } from '../src/modules/users/entities/profile.entity';
 import {
   AccountStatus,
   Role,
@@ -69,16 +63,8 @@ describe('T-005 — accès administrateur et traçabilité (PostgreSQL + HTTP)',
           username: process.env.TEST_DB_USER ?? 'brume',
           password: process.env.TEST_DB_PASSWORD ?? 'change-me',
           database,
-          entities: [
-            User,
-            Profile,
-            Session,
-            AccountToken,
-            AuthRateLimit,
-            OAuthTransaction,
-            Mail,
-            AdminAuditLog,
-          ],
+          // Comme AppModule : détecte une entité oubliée dans forFeature
+          autoLoadEntities: true,
           migrations: [
             CreateGoogleAccountsAndSessions1793109589589,
             ReplaceAddressesWithProfiles1793280000000,
