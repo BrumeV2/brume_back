@@ -217,6 +217,8 @@ Les quatre tables d’authentification sont complétées par `adresses` via la m
 | components | jsonb NULL | pour une box : `[{sku, productName, variantLabel, quantity}]` copiés |
 | imageUrl | varchar NULL | copie de la première image |
 
+**Implémentation (US-050)** : tables `orders` et `order_items`, colonnes SQL en snake_case. La clé client est `utilisateur_id`, comme pour `contextes_checkout`. La « variante » est le format de vente : `order_items.format_id` pointe vers `product_formats`. Une colonne `line_number` fixe l'ordre d'affichage des lignes. Voir [ORDER-HISTORY.md](ORDER-HISTORY.md).
+
 **Règle du gel (critère 2 de T-003) :** l'affichage d'une commande (client ou admin) lit **seulement** `Order` et `OrderItem`, sans jointure vers le catalogue. Modifier le prix, le nom ou la composition d'un produit, ou l'archiver, ne change donc aucune commande. Un test e2e le vérifie :
 1. créer une commande ;
 2. modifier le prix, le nom et la composition du produit, puis l'archiver ;

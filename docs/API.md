@@ -230,3 +230,7 @@ Exemples, règles et validation : [CATALOGUE-FILTERS.md](CATALOGUE-FILTERS.md). 
 La disponibilité est calculée à partir du stock des formats de vente. Le catalogue et la fiche exposent `availability` et `isOrderable` pour une unité ; la fiche détaille chaque format. `GET /products/{id}/formats/{formatId}/availability?quantity=1` vérifie une quantité entre 1 et 99, sans réservation. En cas de stock non consultable, l’API retourne `503 STOCK_UNAVAILABLE`.
 
 Le contrôle strict `AvailabilityService.assertOrderable` est exporté pour les futures écritures de panier. Règles, états inconnus et limites : [PRODUCT-AVAILABILITY.md](PRODUCT-AVAILABILITY.md). Contrat OpenAPI 1.3.0.
+
+## Historique des commandes — US-050
+
+`GET /orders` renvoie les seules commandes du client de la session, les plus récentes d'abord (`createdAt` puis `id` décroissants), paginées avec `page` et `limit`. Un historique vide renvoie `200` avec `total: 0` ; une panne renvoie `503 SERVICE_UNAVAILABLE`. `GET /orders/{id}` renvoie le détail gelé ; la commande d'un autre client répond `404`, comme une commande inexistante. Règles, états et tests : [ORDER-HISTORY.md](ORDER-HISTORY.md). Contrat OpenAPI 1.6.0.

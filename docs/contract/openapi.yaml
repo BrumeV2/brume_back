@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Brume API
-  version: 1.5.0
+  version: 1.6.0
   description: |
     Contrat d'API du MVP Brume (thé, café, CBD) — T-003.
 
@@ -1146,6 +1146,11 @@ paths:
       tags: [orders]
       operationId: listMyOrders
       summary: Historique de mes commandes (US-050)
+      description: |
+        Uniquement les commandes du client de la session, les plus récentes d'abord
+        (`createdAt` décroissant, puis `id` décroissant à date égale). Aucun historique :
+        `200` avec `data: []` et `total: 0`. Une panne renvoie `503`, jamais une liste vide.
+        Chaque `id` mène au détail `GET /orders/{id}`.
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/Limit'
@@ -1155,7 +1160,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OrderSummaryPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '503':
+          description: SERVICE_UNAVAILABLE ou AUTH_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /orders/{id}:
     parameters:
@@ -1164,15 +1175,23 @@ paths:
       tags: [orders]
       operationId: getMyOrder
       summary: Détail d'une commande, confirmation (US-030, 031, 035)
-      description: Lit **uniquement** les données gelées de la commande, jamais le catalogue actuel.
+      description: |
+        Lit **uniquement** les données gelées de la commande, jamais le catalogue actuel.
+        Une commande d'un autre client renvoie `404`, comme une commande inexistante.
       responses:
         '200':
           description: Commande
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503':
+          description: SERVICE_UNAVAILABLE ou AUTH_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /orders/{id}/payment-session:
     parameters:

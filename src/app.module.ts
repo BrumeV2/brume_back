@@ -6,6 +6,7 @@ import { AppController } from './app.controller';
 import { configurationLoaders, DatabaseConfig } from './config';
 import { AuthModule } from './modules/auth/auth.module';
 import { CartModule } from './modules/cart/cart.module';
+import { OrdersModule } from './modules/orders/orders.module';
 import { ProductsModule } from './modules/products/products.module';
 
 @Module({
@@ -34,6 +35,7 @@ import { ProductsModule } from './modules/products/products.module';
     CartModule,
     ShippingModule,
     ProductsModule,
+    OrdersModule,
   ],
   controllers: [AppController],
 })
