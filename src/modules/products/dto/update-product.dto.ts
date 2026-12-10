@@ -144,7 +144,8 @@ export class UpdateProductFormatDto {
     type: 'integer',
     minimum: 0,
     maximum: MAX_INT,
-    description: 'Stock. 0 pour un nouveau format sans valeur.',
+    description:
+      'Stock initial d’un nouveau format (0 par défaut). Pour un format existant, seule sa valeur actuelle est acceptée : le stock se modifie par POST …/formats/{formatId}/stock-adjustments (US-005).',
   })
   @IfPresent()
   @IsInt()
