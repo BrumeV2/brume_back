@@ -1,3 +1,5 @@
+import { ConfigService } from '@nestjs/config';
+import { Checkout } from './entities/checkout.entity';
 import { jest } from '@jest/globals';
 import {
   BadRequestException,
@@ -93,6 +95,8 @@ describe('CartService', () => {
         CartService,
         CartPricingService,
         CheckoutContextService,
+        { provide: ConfigService, useValue: new ConfigService() },
+        { provide: getRepositoryToken(Checkout), useValue: {} },
         { provide: CartCacheService, useValue: cacheService },
         { provide: getRepositoryToken(ProductFormat), useValue: formatRepo },
         { provide: getRepositoryToken(Box), useValue: boxRepo },

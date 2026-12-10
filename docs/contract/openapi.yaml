@@ -986,6 +986,83 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/ShippingMethod' }
 
+  /checkout/{contextId}/shipping-address:
+    parameters:
+      - name: contextId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+        description: checkoutContextId retourné par POST /cart/validate pour le client authentifié.
+    get:
+      tags: [checkout]
+      operationId: getCheckoutShippingAddress
+      summary: Adresse de livraison du checkout (US-026)
+      description: Adresse null si aucune saisie. Lecture par le propriétaire, même après expiration ou finalisation.
+      responses:
+        '200':
+          description: Instantané enregistré, indépendant du profil.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShippingAddressResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '503':
+          description: SERVICE_UNAVAILABLE ou AUTH_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [checkout]
+      operationId: putCheckoutShippingAddress
+      summary: Renseigner ou remplacer l'adresse du checkout (US-026)
+      description: |
+        Remplacement complet. Contexte valide, non expiré et non finalisé requis.
+        D-003 configurable : France continentale par défaut, hors Corse et outre-mer.
+        Shippo test ne vérifie pas les adresses hors US : local_only avec avertissement explicite.
+        Le mode backend strict refuse ces adresses (503 ADDRESS_VALIDATION_UNAVAILABLE).
+        Toute erreur conserve l'ancienne adresse. Avec bearer valide, les en-têtes CSRF sont facultatifs.
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: { type: string, format: uri }
+        - name: X-CSRF-Protection
+          in: header
+          required: true
+          schema: { type: string, enum: ['1'] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ShippingAddressInput' }
+      responses:
+        '200':
+          description: Adresse enregistrée.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShippingAddressResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: CHECKOUT_NOT_EDITABLE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: INVALID_ADDRESS ou SHIPPING_ZONE_NOT_SERVED (UNSUPPORTED_DESTINATION).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: ADDRESS_VALIDATION_UNAVAILABLE ou SHIPPING_PROVIDER_UNAVAILABLE ; AUTH_UNAVAILABLE si authentification indisponible.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /checkout/quote:
     post:
       tags: [checkout]
@@ -1945,6 +2022,39 @@ components:
         city: { type: string, maxLength: 100, example: Lyon }
         country: { type: string, enum: [FR], example: FR }
         phone: { type: string, pattern: '^0[1-9]\d{8}$', example: '0612345678' }
+    ShippingAddressInput:
+      type: object
+      additionalProperties: false
+      required: [firstName, lastName, line1, postalCode, city, country]
+      description: Espaces nettoyés ; chaînes vides, contrôles et null refusés. Omettre line2 ou region pour les effacer. Téléphone non requis et non accepté dans cette story.
+      properties:
+        firstName: { type: string, minLength: 1, maxLength: 100, example: Élodie }
+        lastName: { type: string, minLength: 1, maxLength: 100, example: "D'Angelo" }
+        line1: { type: string, minLength: 1, maxLength: 200, example: 10 rue de la Paix }
+        line2: { type: string, minLength: 1, maxLength: 200, example: Appartement 2 }
+        postalCode: { type: string, minLength: 1, maxLength: 20, example: '75002' }
+        city: { type: string, minLength: 1, maxLength: 100, example: Paris }
+        country: { type: string, minLength: 2, maxLength: 2, pattern: '^[A-Za-z]{2}$', example: FR, description: Code ISO 3166-1 alpha-2 existant, converti en majuscules. }
+        region: { type: string, minLength: 1, maxLength: 100, description: Obligatoire pour US et CA et AU. }
+    ShippingAddressResponse:
+      type: object
+      additionalProperties: false
+      required: [checkoutContextId, address, validationStatus, warnings, updatedAt]
+      properties:
+        checkoutContextId: { type: string, format: uuid }
+        address:
+          nullable: true
+          allOf:
+            - { $ref: '#/components/schemas/ShippingAddressInput' }
+        validationStatus:
+          type: string
+          nullable: true
+          enum: [shippo_verified, local_only, null]
+          description: local_only indique des contrôles syntaxiques et géographiques, sans vérification d'existence postale.
+        warnings:
+          type: array
+          items: { type: string, enum: [ADDRESS_VALIDATION_UNAVAILABLE] }
+        updatedAt: { type: string, format: date-time, nullable: true }
     AddressInput:
       type: object
       additionalProperties: false

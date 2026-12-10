@@ -1,3 +1,4 @@
+import type { AuthenticatedRequest } from '../auth/session.guard';
 import { randomUUID } from 'node:crypto';
 import {
   Body,
@@ -234,6 +235,12 @@ export class CartController {
     type: CartValidationResponseDto,
     description: 'Résultat de la revalidation du panier.',
   })
+  @ApiResponse({
+    status: 409,
+    type: ApiErrorDto,
+    description:
+      'CHECKOUT_NOT_EDITABLE : contexte finalisé ou remplacé par une validation concurrente.',
+  })
   async validateCart(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
@@ -265,6 +272,12 @@ export class CartController {
   }
 
   private async resolveCartId(req: Request, res: Response): Promise<string> {
+    const authenticated = (req as AuthenticatedRequest).user;
+    if (authenticated?.id) {
+      const cartId = `user:${authenticated.id}`;
+      res.setHeader('X-Cart-Id', cartId);
+      return cartId;
+    }
     const sessionToken = readCookie(req.headers.cookie, 'brume_session');
     if (sessionToken) {
       try {
@@ -281,13 +294,16 @@ export class CartController {
 
     const existingFromCookie = readCookie(req.headers.cookie, CART_COOKIE_NAME);
     const existingFromHeader = req.headers['x-cart-id'];
-    const resolvedCartId =
+    const candidateCartId =
       existingFromCookie ||
       (typeof existingFromHeader === 'string' &&
       existingFromHeader.trim().length > 0
         ? existingFromHeader.trim()
         : randomUUID());
 
+    const resolvedCartId = candidateCartId.startsWith('user:')
+      ? randomUUID()
+      : candidateCartId;
     res.setHeader('X-Cart-Id', resolvedCartId);
 
     if (!existingFromCookie || existingFromCookie !== resolvedCartId) {
