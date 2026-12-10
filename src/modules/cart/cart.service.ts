@@ -86,6 +86,13 @@ export class CartService {
     ].filter(Boolean).length;
 
     if (targetsCount === 0) {
+      this.logger.warn(
+        JSON.stringify({
+          event: 'CART_ITEM_ADD_REJECTED',
+          reason: 'VALIDATION_ERROR',
+          message: 'Refus d ajout au panier : aucune reference specifiee',
+        }),
+      );
       throw new BadRequestException({
         code: 'VALIDATION_ERROR',
         message:
@@ -94,6 +101,14 @@ export class CartService {
     }
 
     if (targetsCount > 1) {
+      this.logger.warn(
+        JSON.stringify({
+          event: 'CART_ITEM_ADD_REJECTED',
+          reason: 'VALIDATION_ERROR',
+          message:
+            'Refus d ajout au panier : plusieurs types d articles fournis',
+        }),
+      );
       throw new BadRequestException({
         code: 'VALIDATION_ERROR',
         message:
@@ -130,7 +145,7 @@ export class CartService {
   async getCart(cartId: string): Promise<CartResponseDto> {
     const cart = this.getOrCreateCart(cartId);
     const response = await this.buildCartResponse(cart);
-    this.logger.log(
+    this.logger.debug(
       `Consultation panier ${cartId} : ${response.itemsCount} article(s), total ${response.itemsTotalCents} centimes`,
     );
     return response;
@@ -138,7 +153,7 @@ export class CartService {
 
   async validateCart(cartId: string): Promise<CartValidationResponseDto> {
     const cart = this.getOrCreateCart(cartId);
-    this.logger.log(`Demande de revalidation du panier ${cartId} (US-025)`);
+    this.logger.debug(`Demande de revalidation du panier ${cartId} (US-025)`);
 
     // 1. Panier vide
     if (cart.items.length === 0) {
@@ -520,7 +535,14 @@ export class CartService {
 
     if (!format) {
       this.logger.warn(
-        `Format introuvable lors de l ajout au panier ${cartId} : ${formatId}`,
+        JSON.stringify({
+          event: 'CART_ITEM_ADD_REJECTED',
+          reason: 'PRODUCT_FORMAT_NOT_FOUND',
+          itemType: 'format',
+          targetId: formatId,
+          requestedQuantity: quantity,
+          message: 'Refus d ajout au panier : format introuvable',
+        }),
       );
       throw new NotFoundException({
         code: 'PRODUCT_FORMAT_NOT_FOUND',
@@ -531,7 +553,15 @@ export class CartService {
     // Contrôle serveur anti-falsification du prix
     if (expectedPrice !== undefined && expectedPrice !== format.price) {
       this.logger.warn(
-        `Prix falsifie detecte sur le panier ${cartId} pour le format ${format.id} : attendu=${format.price}, recu=${expectedPrice}`,
+        JSON.stringify({
+          event: 'CART_ITEM_ADD_REJECTED',
+          reason: 'INVALID_PRICE',
+          itemType: 'format',
+          targetId: format.id,
+          expectedPriceCents: format.price,
+          receivedPriceCents: expectedPrice,
+          message: 'Refus d ajout au panier : prix unitaire incoherent',
+        }),
       );
       throw new BadRequestException({
         code: 'INVALID_PRICE',
@@ -548,7 +578,15 @@ export class CartService {
 
     if (targetQty > format.stock) {
       this.logger.warn(
-        `Stock insuffisant sur le panier ${cartId} pour le format ${format.id} : demande=${targetQty}, disponible=${format.stock}`,
+        JSON.stringify({
+          event: 'CART_ITEM_ADD_REJECTED',
+          reason: 'OUT_OF_STOCK',
+          itemType: 'format',
+          targetId: format.id,
+          requestedQuantity: targetQty,
+          availableStock: format.stock,
+          message: 'Refus d ajout au panier : stock insuffisant',
+        }),
       );
       throw new ConflictException({
         code: 'OUT_OF_STOCK',
@@ -578,7 +616,14 @@ export class CartService {
     cart.updatedAt = now;
     this.cartCache.set(cart);
     this.logger.log(
-      `Format ${format.id} ajoute au panier ${cartId} (quantite: ${targetQty}, prix unitaire: ${format.price} centimes)`,
+      JSON.stringify({
+        event: 'CART_ITEM_ADDED',
+        itemType: 'format',
+        targetId: format.id,
+        quantity: targetQty,
+        unitPriceCents: format.price,
+        message: 'Article format ajoute au panier',
+      }),
     );
 
     return this.buildCartResponse(cart);
@@ -596,7 +641,14 @@ export class CartService {
 
     if (!box) {
       this.logger.warn(
-        `Coffret introuvable lors de l ajout au panier ${cartId} : ${boxId}`,
+        JSON.stringify({
+          event: 'CART_ITEM_ADD_REJECTED',
+          reason: 'BOX_NOT_FOUND',
+          itemType: 'box',
+          targetId: boxId,
+          requestedQuantity: quantity,
+          message: 'Refus d ajout au panier : coffret introuvable',
+        }),
       );
       throw new NotFoundException({
         code: 'BOX_NOT_FOUND',
@@ -607,7 +659,15 @@ export class CartService {
     // Contrôle serveur anti-falsification du prix du coffret
     if (expectedPrice !== undefined && expectedPrice !== box.price) {
       this.logger.warn(
-        `Prix falsifie detecte sur le panier ${cartId} pour le coffret ${box.id} : attendu=${box.price}, recu=${expectedPrice}`,
+        JSON.stringify({
+          event: 'CART_ITEM_ADD_REJECTED',
+          reason: 'INVALID_PRICE',
+          itemType: 'box',
+          targetId: box.id,
+          expectedPriceCents: box.price,
+          receivedPriceCents: expectedPrice,
+          message: 'Refus d ajout au panier : prix du coffret incoherent',
+        }),
       );
       throw new BadRequestException({
         code: 'INVALID_PRICE',
@@ -623,6 +683,16 @@ export class CartService {
     const targetQty = currentQty + quantity;
 
     if (targetQty > 99) {
+      this.logger.warn(
+        JSON.stringify({
+          event: 'CART_ITEM_ADD_REJECTED',
+          reason: 'VALIDATION_ERROR',
+          itemType: 'box',
+          targetId: box.id,
+          requestedQuantity: targetQty,
+          message: 'Refus d ajout au panier : quantite maximale depassee',
+        }),
+      );
       throw new BadRequestException({
         code: 'VALIDATION_ERROR',
         message: 'La quantité totale par article ne peut pas dépasser 99.',
@@ -651,7 +721,14 @@ export class CartService {
     cart.updatedAt = now;
     this.cartCache.set(cart);
     this.logger.log(
-      `Coffret ${box.id} ajoute au panier ${cartId} (quantite: ${targetQty}, prix unitaire: ${box.price} centimes)`,
+      JSON.stringify({
+        event: 'CART_ITEM_ADDED',
+        itemType: 'box',
+        targetId: box.id,
+        quantity: targetQty,
+        unitPriceCents: box.price,
+        message: 'Coffret ajoute au panier',
+      }),
     );
 
     return this.buildCartResponse(cart);
@@ -670,7 +747,15 @@ export class CartService {
   ): Promise<CartResponseDto> {
     if (expectedPrice !== undefined && expectedPrice !== giftCardInput.amount) {
       this.logger.warn(
-        `Prix falsifie detecte sur le panier ${cartId} pour la carte cadeau : attendu=${giftCardInput.amount}, recu=${expectedPrice}`,
+        JSON.stringify({
+          event: 'CART_ITEM_ADD_REJECTED',
+          reason: 'INVALID_PRICE',
+          itemType: 'gift_card',
+          expectedPriceCents: giftCardInput.amount,
+          receivedPriceCents: expectedPrice,
+          message:
+            'Refus d ajout au panier : montant de carte cadeau incoherent',
+        }),
       );
       throw new BadRequestException({
         code: 'INVALID_PRICE',
@@ -702,7 +787,13 @@ export class CartService {
     cart.updatedAt = now;
     this.cartCache.set(cart);
     this.logger.log(
-      `Carte cadeau de ${giftCardInput.amount} centimes ajoutee au panier ${cartId}`,
+      JSON.stringify({
+        event: 'CART_ITEM_ADDED',
+        itemType: 'gift_card',
+        quantity,
+        unitPriceCents: giftCardInput.amount,
+        message: 'Carte cadeau ajoutee au panier',
+      }),
     );
 
     return this.buildCartResponse(cart);

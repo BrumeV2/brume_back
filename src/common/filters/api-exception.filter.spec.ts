@@ -1,5 +1,10 @@
 import { jest } from '@jest/globals';
-import { ArgumentsHost, ForbiddenException, Logger } from '@nestjs/common';
+import {
+  ArgumentsHost,
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+} from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ApiExceptionFilter } from './api-exception.filter';
 
@@ -77,5 +82,55 @@ describe('ApiExceptionFilter — codes, corrélation et confidentialité', () =>
       message: 'Cet accès est réservé aux administrateurs.',
     });
     expect(String(log.mock.calls[0][0])).toContain('ADMIN_REQUIRED');
+  });
+
+  it('transmet une trace technique nettoyee au logger sur erreur inattendue sans l exposer au client', () => {
+    const log = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    const { json, host } = fixture();
+    new ApiExceptionFilter().catch(
+      new TypeError('Erreur interne avec Bearer secret-tok-77'),
+      host,
+    );
+    const body = json.mock.calls[0][0];
+    expect(body).toMatchObject({
+      statusCode: 503,
+      code: 'AUTH_UNAVAILABLE',
+    });
+    expect(JSON.stringify(body)).not.toMatch(/TypeError|secret-tok-77|at /);
+
+    const entry = String(log.mock.calls[0][0]);
+    const trace = String(log.mock.calls[0][1]);
+    expect(entry).toContain('TypeError');
+    expect(trace).toContain('TypeError');
+    expect(trace).toContain('at ');
+    expect(trace).not.toContain('secret-tok-77');
+  });
+
+  it('journalise les champs invalides sans valeurs utilisateur sur 400 VALIDATION_ERROR', () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const { host } = fixture();
+    new ApiExceptionFilter().catch(
+      new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Certains champs sont invalides.',
+        details: [{ field: 'quantity', constraints: ['min', 'isInt'] }],
+      }),
+      host,
+    );
+
+    const logged = JSON.parse(String(warn.mock.calls[0][0])) as Record<
+      string,
+      unknown
+    >;
+    expect(logged).toMatchObject({
+      event: 'HTTP_ERROR',
+      status: 400,
+      code: 'VALIDATION_ERROR',
+      validationFields: [{ field: 'quantity', constraints: ['min', 'isInt'] }],
+    });
   });
 });

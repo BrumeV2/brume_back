@@ -56,24 +56,53 @@ export class PasswordAuthService {
         .setLock('pessimistic_write')
         .getOne();
       const valid = await verifyPassword(password, user?.passwordHash);
-      if (!valid || !user)
+      if (!valid || !user) {
+        this.logger.warn(
+          JSON.stringify({
+            event: 'AUTH_LOGIN_REJECTED',
+            reason: 'INVALID_CREDENTIALS',
+            message: 'Refus de connexion : identifiants invalides',
+          }),
+        );
         throw new UnauthorizedException({
           code: 'INVALID_CREDENTIALS',
           message: 'Email ou mot de passe incorrect.',
         });
-      if (user.status !== AccountStatus.ACTIVE)
+      }
+      if (user.status !== AccountStatus.ACTIVE) {
+        this.logger.warn(
+          JSON.stringify({
+            event: 'AUTH_LOGIN_REJECTED',
+            reason: 'ACCOUNT_BLOCKED',
+            message: 'Refus de connexion : compte bloque',
+          }),
+        );
         throw new ForbiddenException({
           code: 'ACCOUNT_BLOCKED',
           message: 'Ce compte est bloqué.',
         });
-      if (!user.emailVerifiedAt)
+      }
+      if (!user.emailVerifiedAt) {
+        this.logger.warn(
+          JSON.stringify({
+            event: 'AUTH_LOGIN_REJECTED',
+            reason: 'EMAIL_NOT_CONFIRMED',
+            message: 'Refus de connexion : adresse email non confirmee',
+          }),
+        );
         throw new ForbiddenException({
           code: 'EMAIL_NOT_CONFIRMED',
           message: 'Confirmez votre adresse email avant de vous connecter.',
         });
+      }
       return this.sessions.create(user, manager);
     });
-    this.logger.log(JSON.stringify({ event: 'AUTH_LOGIN_SUCCEEDED' }));
+    this.logger.log(
+      JSON.stringify({
+        event: 'AUTH_LOGIN_SUCCEEDED',
+        message: 'Connexion utilisateur reussie',
+      }),
+    );
     return token;
   }
   async forgotPassword(email: string) {

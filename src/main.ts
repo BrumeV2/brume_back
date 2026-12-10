@@ -3,14 +3,16 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { configureApp } from './app.setup';
+import { StructuredLogger } from './common/logging/structured.logger';
 import { AppConfig } from './config';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const logger = new StructuredLogger();
+  const app = await NestFactory.create(AppModule, { logger });
   const configService = app.get(ConfigService);
   const appConfig = configService.getOrThrow<AppConfig>('app');
 
-  configureApp(app);
+  configureApp(app, logger);
 
   // Swagger : UI sur /api/docs, spec JSON sur /api/docs-json
   const swaggerConfig = new DocumentBuilder()
@@ -30,5 +32,14 @@ async function bootstrap() {
   });
 
   await app.listen(appConfig.port);
+  logger.log(
+    JSON.stringify({
+      event: 'SERVER_STARTED',
+      port: appConfig.port,
+      logLevel: appConfig.logLevel,
+      message: `API Brume demarree sur le port ${appConfig.port}`,
+    }),
+    'Bootstrap',
+  );
 }
 void bootstrap();

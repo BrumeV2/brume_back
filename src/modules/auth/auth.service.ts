@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, Repository } from 'typeorm';
 import { authenticationFailed, UsersService } from '../users/users.service';
@@ -10,6 +10,8 @@ import { SessionsService } from './sessions.service';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     @InjectRepository(OAuthTransaction)
     private readonly transactions: Repository<OAuthTransaction>,
@@ -37,7 +39,16 @@ export class AuthService {
 
   async finish(browser: string | undefined, query: Record<string, unknown>) {
     const { state, code, error } = query;
-    if (!isToken(browser) || !isToken(state)) throw authenticationFailed();
+    if (!isToken(browser) || !isToken(state)) {
+      this.logger.warn(
+        JSON.stringify({
+          event: 'AUTH_OAUTH_REJECTED',
+          reason: 'INVALID_OAUTH_PARAMETERS',
+          message: 'Refus de connexion OAuth : parametres invalides',
+        }),
+      );
+      throw authenticationFailed();
+    }
     // Atomic consume: a callback can be processed at most once, including across replicas.
     const result = await this.transactions
       .createQueryBuilder()
@@ -58,8 +69,16 @@ export class AuthService {
       typeof code !== 'string' ||
       !code ||
       code.length > 4096
-    )
+    ) {
+      this.logger.warn(
+        JSON.stringify({
+          event: 'AUTH_OAUTH_REJECTED',
+          reason: 'INVALID_OAUTH_TRANSACTION',
+          message: 'Refus de connexion OAuth : transaction expiree ou invalide',
+        }),
+      );
       throw authenticationFailed();
+    }
     const identity = await this.google.exchange(
       code,
       transaction.nonce,
