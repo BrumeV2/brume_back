@@ -141,6 +141,10 @@ export class AdminProductsService {
     });
     if (!locked) throw productNotFound();
     if (locked.version !== dto.version) throw versionConflict(locked.version);
+    // US-005 : la sauvegarde réécrit les formats chargés, stock compris. Les verrouiller
+    // avant de les lire attend la fin d'un ajustement en cours et bloque les suivants
+    // jusqu'au commit : le stock sauvegardé est toujours le stock à jour.
+    await lockFormats(manager, id);
 
     const product = await manager.findOneOrFail(Product, {
       where: { id },
@@ -247,6 +251,17 @@ export class AdminProductsService {
     await recordInitialStock(manager, saved.formats, userId);
     return saved;
   }
+}
+
+// Verrou seul, sans jointure, sur tous les formats du produit (ordre stable par id)
+async function lockFormats(manager: EntityManager, productId: string) {
+  await manager
+    .createQueryBuilder(ProductFormat, 'format')
+    .select('format.id')
+    .where('format."productId" = :productId', { productId })
+    .orderBy('format.id')
+    .setLock('pessimistic_write')
+    .getMany();
 }
 
 async function findIngredients(

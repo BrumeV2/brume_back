@@ -10,6 +10,7 @@ import type { AdminAuditService } from '../admin-security/admin-audit.service';
 import { AdminProductsService } from './admin-products.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { Ingredient } from './entities/ingredient.entity';
+import { ProductFormat } from './entities/product-format.entity';
 import { Product } from './entities/product.entity';
 import { StockMovementType } from './enums/stock-movement-type.enum';
 import { CaffeineLevel } from './enums/caffeine-level.enum';
@@ -219,7 +220,16 @@ describe('AdminProductsService.update', () => {
       updatedAt: new Date('2026-11-01T10:00:00Z'),
     }) as unknown as Product;
 
+  // Verrou des formats (US-005) : chaîne du query builder
+  const formatsLock = {
+    select: jest.fn(() => formatsLock),
+    where: jest.fn(() => formatsLock),
+    orderBy: jest.fn(() => formatsLock),
+    setLock: jest.fn(() => formatsLock),
+    getMany: jest.fn(() => Promise.resolve([])),
+  };
   const manager = {
+    createQueryBuilder: jest.fn(() => formatsLock),
     findOne: jest.fn<(entity: unknown, options: unknown) => Promise<unknown>>(),
     findOneOrFail:
       jest.fn<(entity: unknown, options: unknown) => Promise<unknown>>(),
@@ -275,6 +285,33 @@ describe('AdminProductsService.update', () => {
         { field: 'formats.ASSAM-BAG-50.price', from: 590, to: 690 },
       ],
     });
+  });
+
+  it('verrouille les formats avant de les lire, pour ne pas écraser un ajustement de stock', async () => {
+    await update({ name: 'Assam Royal' });
+    expect(manager.createQueryBuilder).toHaveBeenCalledWith(
+      ProductFormat,
+      'format',
+    );
+    expect(formatsLock.where).toHaveBeenCalledWith(expect.any(String), {
+      productId: PRODUCT_ID,
+    });
+    expect(formatsLock.setLock).toHaveBeenCalledWith('pessimistic_write');
+    // produit verrouillé, puis formats verrouillés, puis lecture complète
+    expect(manager.findOne.mock.invocationCallOrder[0]).toBeLessThan(
+      formatsLock.getMany.mock.invocationCallOrder[0],
+    );
+    expect(formatsLock.getMany.mock.invocationCallOrder[0]).toBeLessThan(
+      manager.findOneOrFail.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('ne verrouille pas les formats sur une version périmée', async () => {
+    manager.findOne.mockResolvedValue({ id: PRODUCT_ID, version: 4 });
+    await expect(update({ name: 'X' })).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(formatsLock.getMany).not.toHaveBeenCalled();
   });
 
   it('ne crée ni version ni journal quand rien ne change', async () => {

@@ -915,6 +915,31 @@ describe('Création et modification de produit (PostgreSQL + HTTP)', () => {
       ]).toContainEqual(after);
     });
 
+    it('ne perd aucun ajustement lancé en même temps qu’une modification du produit', async () => {
+      // Course probabiliste : sans verrou sur les formats, le PATCH réécrivait le stock
+      // lu avant l'ajustement (≈ 12 % de pertes). 40 essais la rendent quasi certaine.
+      const ROUNDS = 40;
+      let version = product.version;
+      for (let round = 0; round < ROUNDS; round++) {
+        const [patched, adjusted] = await Promise.all([
+          request(app.getHttpServer())
+            .patch(`/api/admin/products/${product.id}`)
+            .set('Origin', origin)
+            .set('X-CSRF-Protection', '1')
+            .set('Cookie', sessionCookie)
+            .send({ version, name: `Assam en stock ${round}` }),
+          adjust({ delta: 1, reason: 'Réception' }),
+        ]);
+        expect([patched.status, adjusted.status]).toEqual([200, 201]);
+        version = (patched.body as AdminProductDto).version;
+      }
+      expect(await state()).toEqual({
+        stock: 3 + ROUNDS,
+        movements: 1 + ROUNDS,
+        version: 1 + ROUNDS,
+      });
+    });
+
     it('ne laisse pas deux sorties concurrentes dépasser le stock', async () => {
       const responses = await Promise.all([
         adjust({ delta: -2, reason: 'Casse' }),

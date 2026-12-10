@@ -66,7 +66,8 @@ Le stock résultant doit rester entre 0 et 1 000 000.
 - **Jamais de stock négatif** : de deux sorties simultanées de 2 sur un stock de 3, une seule aboutit ; l'autre reçoit `409 OUT_OF_STOCK`.
 - **Saisie fondée sur une valeur périmée** : avec `expectedStock`, un opérateur qui corrige un inventaire voit sa saisie refusée si un autre ajustement est passé entre sa lecture et son envoi.
 - **Atomicité** : stock et mouvement sont écrits dans la même transaction ; tout refus n'écrit rien.
-- **Version produit** : un ajustement de stock ne modifie pas la fiche et n'incrémente pas `products.version`. Le PATCH produit ne peut plus réécrire le stock d'un format existant (voir [`PRODUCT-UPDATE.md`](PRODUCT-UPDATE.md)) : il ne peut donc pas écraser un ajustement concurrent.
+- **Version produit** : un ajustement de stock ne modifie pas la fiche et n'incrémente pas `products.version`. Le PATCH produit ne peut plus réécrire le stock d'un format existant (voir [`PRODUCT-UPDATE.md`](PRODUCT-UPDATE.md)).
+- **Ajustement pendant une modification du produit** : le PATCH sauvegarde les formats qu'il a chargés, stock compris. Il verrouille donc tous les formats du produit (`FOR UPDATE`) **avant** de les lire : il attend la fin d'un ajustement en cours, et les ajustements suivants attendent son commit. Sans ce verrou, un PATCH qui ne change que le nom réécrivait le stock lu avant l'ajustement (perte silencieuse). Ordre des verrous : produit, puis formats ; un ajustement ne verrouille que son format, donc pas d'interblocage.
 
 ## Historique
 
@@ -101,7 +102,7 @@ Un log applicatif complète l'historique : `Stock ajusté format=… sku=… del
 ## Tests
 
 - Unitaires : `admin-stock.service.spec.ts`, `dto/stock-adjustment.dto.spec.ts`, `admin-products.service.spec.ts` (stock initial, refus du stock dans le PATCH).
-- HTTP + PostgreSQL : `test/admin-products.e2e-spec.ts`, bloc « US-005 : ajustement du stock ». Il couvre : ajustement jusqu'à la rupture puis réapprovisionnement avec historique et disponibilité publique recalculée ; tentatives non autorisées (sans session, client, sans CSRF) sans écriture ; deux entrées concurrentes sans perte ; deux sorties concurrentes sans stock négatif ; deux saisies concurrentes fondées sur le même `expectedStock` ; validation et appartenance du format ; refus du stock dans le PATCH.
+- HTTP + PostgreSQL : `test/admin-products.e2e-spec.ts`, bloc « US-005 : ajustement du stock ». Il couvre : ajustement jusqu'à la rupture puis réapprovisionnement avec historique et disponibilité publique recalculée ; tentatives non autorisées (sans session, client, sans CSRF) sans écriture ; deux entrées concurrentes sans perte ; deux sorties concurrentes sans stock négatif ; deux saisies concurrentes fondées sur le même `expectedStock` ; ajustements lancés en même temps qu'une modification du produit (40 essais, aucune perte) ; validation et appartenance du format ; refus du stock dans le PATCH.
 
 ```bash
 TEST_DB_NAME=brume_stock_test npm run test:e2e -- --runInBand test/admin-products.e2e-spec.ts
