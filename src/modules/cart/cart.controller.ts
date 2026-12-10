@@ -1,3 +1,4 @@
+import type { AuthenticatedRequest } from '../auth/session.guard';
 import { randomUUID } from 'node:crypto';
 import {
   Body,
@@ -112,7 +113,7 @@ export class CartController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(`Reception POST /cart/items pour la session ${cartId}`);
+    this.logger.debug(`Reception POST /cart/items pour la session ${cartId}`);
     return this.cartService.addItem(cartId, dto);
   }
 
@@ -163,7 +164,7 @@ export class CartController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(
+    this.logger.debug(
       `Reception PATCH /cart/items/${itemId} (quantite: ${dto.quantity}) pour la session ${cartId}`,
     );
     return this.cartService.updateItem(cartId, itemId, dto);
@@ -195,7 +196,7 @@ export class CartController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(
+    this.logger.debug(
       `Reception DELETE /cart/items/${itemId} pour la session ${cartId}`,
     );
     return this.cartService.removeItem(cartId, itemId);
@@ -216,7 +217,7 @@ export class CartController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(
+    this.logger.debug(
       `Reception POST /cart/merge pour la session ${cartId} (${dto.items?.length ?? 0} article(s))`,
     );
     return this.cartService.merge(cartId, dto.items ?? []);
@@ -234,12 +235,20 @@ export class CartController {
     type: CartValidationResponseDto,
     description: 'Résultat de la revalidation du panier.',
   })
+  @ApiResponse({
+    status: 409,
+    type: ApiErrorDto,
+    description:
+      'CHECKOUT_NOT_EDITABLE : contexte finalisé ou remplacé par une validation concurrente.',
+  })
   async validateCart(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartValidationResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(`Reception POST /cart/validate pour la session ${cartId}`);
+    this.logger.debug(
+      `Reception POST /cart/validate pour la session ${cartId}`,
+    );
     return this.cartService.validateCart(cartId);
   }
 
@@ -260,11 +269,17 @@ export class CartController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<CartResponseDto> {
     const cartId = await this.resolveCartId(req, res);
-    this.logger.log(`Reception GET /cart pour la session ${cartId}`);
+    this.logger.debug(`Reception GET /cart pour la session ${cartId}`);
     return this.cartService.getCart(cartId);
   }
 
   private async resolveCartId(req: Request, res: Response): Promise<string> {
+    const authenticated = (req as AuthenticatedRequest).user;
+    if (authenticated?.id) {
+      const cartId = `user:${authenticated.id}`;
+      res.setHeader('X-Cart-Id', cartId);
+      return cartId;
+    }
     const sessionToken = readCookie(req.headers.cookie, 'brume_session');
     if (sessionToken) {
       try {
@@ -281,13 +296,16 @@ export class CartController {
 
     const existingFromCookie = readCookie(req.headers.cookie, CART_COOKIE_NAME);
     const existingFromHeader = req.headers['x-cart-id'];
-    const resolvedCartId =
+    const candidateCartId =
       existingFromCookie ||
       (typeof existingFromHeader === 'string' &&
       existingFromHeader.trim().length > 0
         ? existingFromHeader.trim()
         : randomUUID());
 
+    const resolvedCartId = candidateCartId.startsWith('user:')
+      ? randomUUID()
+      : candidateCartId;
     res.setHeader('X-Cart-Id', resolvedCartId);
 
     if (!existingFromCookie || existingFromCookie !== resolvedCartId) {

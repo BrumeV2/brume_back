@@ -138,6 +138,18 @@ npm run migration:show:prod
 
 ### Développement
 
+Si le front utilise son catalogue simulé avec le vrai panier, initialiser les
+six thés de démonstration (Matcha, Sencha, Long Jing, Genmaicha, Darjeeling et
+Chaï) et leurs 13 variantes avec les mêmes identifiants :
+
+```bash
+npm run migration:run
+npm run seed:mock-variants
+```
+
+Le seed fonctionne sur une base vide et conserve les données déjà présentes.
+Les autres produits du catalogue simulé ne sont pas inclus dans ce jeu.
+
 ```bash
 docker compose exec api npx nest g resource modules/<nom> --no-spec   # nouveau module
 docker compose exec api npm run lint                                  # lint

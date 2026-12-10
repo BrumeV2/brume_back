@@ -16,6 +16,14 @@ export class InvalidEnvException extends Error {
   }
 }
 
+export function getOptionalEnv(key: string): string | undefined {
+  const value = process.env[key];
+  if (!value || value.trim() === '') {
+    return undefined;
+  }
+  return value.trim();
+}
+
 export function getRequiredEnv(key: string): string {
   const value = process.env[key];
   if (!value || value.trim() === '') {

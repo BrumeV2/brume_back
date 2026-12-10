@@ -1,7 +1,10 @@
+import { ConfigService } from '@nestjs/config';
+import { Checkout } from './entities/checkout.entity';
 import { jest } from '@jest/globals';
 import {
   BadRequestException,
   ConflictException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -93,6 +96,8 @@ describe('CartService', () => {
         CartService,
         CartPricingService,
         CheckoutContextService,
+        { provide: ConfigService, useValue: new ConfigService() },
+        { provide: getRepositoryToken(Checkout), useValue: {} },
         { provide: CartCacheService, useValue: cacheService },
         { provide: getRepositoryToken(ProductFormat), useValue: formatRepo },
         { provide: getRepositoryToken(Box), useValue: boxRepo },
@@ -598,6 +603,66 @@ describe('CartService', () => {
 
       // Rétablissement
       mockProduct.published = true;
+    });
+  });
+
+  describe('journalisation metier des refus d ajout au panier (T-019)', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it('emet un evenement structure CART_ITEM_ADD_REJECTED en cas de rupture de stock', async () => {
+      const warnSpy = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+
+      await expect(
+        service.addItem('cart-log-stock', {
+          formatId: 'fmt-1',
+          quantity: 50,
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const parsed = JSON.parse(String(warnSpy.mock.calls[0][0])) as Record<
+        string,
+        unknown
+      >;
+      expect(parsed).toMatchObject({
+        event: 'CART_ITEM_ADD_REJECTED',
+        reason: 'OUT_OF_STOCK',
+        itemType: 'format',
+        targetId: 'fmt-1',
+        requestedQuantity: 50,
+        availableStock: 10,
+      });
+    });
+
+    it('emet CART_ITEM_ADD_REJECTED sans donnees personnelles en cas de prix falsifie sur carte cadeau', async () => {
+      const warnSpy = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+
+      await expect(
+        service.addItem('cart-log-gift', {
+          giftCard: {
+            amount: 5000,
+            from: 'alice@brume.test',
+            to: 'bob@brume.test',
+            message: 'Message prive',
+          },
+          quantity: 1,
+          unitPrice: 100,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      const raw = String(warnSpy.mock.calls[0][0]);
+      expect(JSON.parse(raw)).toMatchObject({
+        event: 'CART_ITEM_ADD_REJECTED',
+        reason: 'INVALID_PRICE',
+        itemType: 'gift_card',
+      });
+      expect(raw).not.toContain('alice@brume.test');
+      expect(raw).not.toContain('bob@brume.test');
+      expect(raw).not.toContain('Message prive');
     });
   });
 });

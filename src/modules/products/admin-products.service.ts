@@ -8,6 +8,7 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, In, QueryFailedError } from 'typeorm';
 import type { EntityManager } from 'typeorm';
+import { AdminAuditService } from '../admin-security/admin-audit.service';
 import { AdminProductDto, ProductChangeDto } from './dto/admin-product.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import {
@@ -35,7 +36,10 @@ type FieldError = { field: string; constraints: string[] };
 export class AdminProductsService {
   private readonly logger = new Logger(AdminProductsService.name);
 
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly audit: AdminAuditService,
+  ) {}
 
   // US-080 : produit, formats et ingrédients enregistrés dans une seule transaction.
   // Toute erreur annule l'ensemble : jamais de produit partiel.
@@ -170,6 +174,19 @@ export class AdminProductsService {
         changes,
       }),
     );
+    await this.audit.record(
+      {
+        actorId: userId,
+        action: 'PRODUCT_UPDATED',
+        resourceType: 'product',
+        resourceId: saved.id,
+        metadata: {
+          version: saved.version,
+          changedFields: changes.map((change) => change.field),
+        },
+      },
+      manager,
+    );
     return { product: saved, changes };
   }
 
@@ -182,7 +199,7 @@ export class AdminProductsService {
     const ingredients = await findIngredients(manager, dto.ingredientIds);
     await assertSkusFree(manager, dto.formats, skus);
 
-    return manager.save(
+    const saved = await manager.save(
       manager.create(Product, {
         name: dto.name,
         description: dto.description ?? null,
@@ -205,6 +222,20 @@ export class AdminProductsService {
         ),
       }),
     );
+    await this.audit.record(
+      {
+        actorId: userId,
+        action: 'PRODUCT_CREATED',
+        resourceType: 'product',
+        resourceId: saved.id,
+        metadata: {
+          published: saved.published,
+          formatsCount: saved.formats.length,
+        },
+      },
+      manager,
+    );
+    return saved;
   }
 }
 

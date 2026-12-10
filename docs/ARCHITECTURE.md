@@ -19,6 +19,7 @@ src/
 │   ├── decorators/             # @CurrentUser(), @Roles(), @Public()
 │   ├── guards/                 # SessionGuard (global), RolesGuard
 │   ├── filters/                # format d'erreur uniforme
+│   ├── logging/                # StructuredLogger JSON, X-Request-ID, rotation storage/logs/
 │   ├── dto/                    # pagination
 │   └── utils/money.util.ts     # calculs en centimes
 ├── infrastructure/             # adaptateurs vers l'extérieur
@@ -67,6 +68,7 @@ Puis l'adapter à ce document :
 7. **Fournisseurs externes derrière une interface** (ex. `payments/providers/payment-provider.interface.ts`) pour pouvoir changer de PSP ou mocker en test.
 8. **Une migration par changement de schéma**, jamais `synchronize`.
 9. **Pas de fichier vide « pour plus tard »** : on crée un fichier quand on écrit son code.
+10. **Logs structurés obligatoires (`docs/LOGGING.md`, `AGENTS.md`)** : utiliser `new Logger(Context.name)` de `@nestjs/common` avec des événements JSON (`event`, `message`), jamais `console.*`, et sans jamais logger de secrets ou données personnelles.
 
 ## Modélisation clé
 
