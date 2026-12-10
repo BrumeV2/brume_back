@@ -2,6 +2,7 @@ import { jest } from '@jest/globals';
 import {
   ArgumentsHost,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
@@ -132,5 +133,32 @@ describe('ApiExceptionFilter — codes, corrélation et confidentialité', () =>
       code: 'VALIDATION_ERROR',
       validationFields: [{ field: 'quantity', constraints: ['min', 'isInt'] }],
     });
+  });
+
+  it('renvoie les détails de PRODUCT_UNAVAILABLE (US-082), pas ceux des autres conflits', () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const details = [{ variantId: 'fmt-1', sku: 'EG-BAG-100' }];
+
+    const unavailable = fixture();
+    new ApiExceptionFilter().catch(
+      new ConflictException({
+        code: 'PRODUCT_UNAVAILABLE',
+        message: 'Retiré de la vente.',
+        details,
+      }),
+      unavailable.host,
+    );
+    expect(unavailable.json.mock.calls[0][0]).toMatchObject({
+      statusCode: 409,
+      code: 'PRODUCT_UNAVAILABLE',
+      details,
+    });
+
+    const other = fixture();
+    new ApiExceptionFilter().catch(
+      new ConflictException({ code: 'STOCK_CONFLICT', message: 'x', details }),
+      other.host,
+    );
+    expect(other.json.mock.calls[0][0]).not.toHaveProperty('details');
   });
 });

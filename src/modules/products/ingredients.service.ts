@@ -9,7 +9,7 @@ import { IngredientType } from './enums/ingredient-type.enum';
 import { ingredientMatches, searchPatterns } from './search';
 
 // Produits publiés contenant l'ingrédient
-const PRODUCT_COUNT_SQL = `(SELECT COUNT(*) FROM product_ingredients pi JOIN products product ON product.id = pi."productId" WHERE pi."ingredientId" = ingredient.id AND product.published)`;
+const PRODUCT_COUNT_SQL = `(SELECT COUNT(*) FROM product_ingredients pi JOIN products product ON product.id = pi."productId" WHERE pi."ingredientId" = ingredient.id AND product.published AND NOT product.archived)`;
 
 interface IngredientRow {
   id: string;

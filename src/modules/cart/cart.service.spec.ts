@@ -57,6 +57,7 @@ describe('CartService', () => {
 
   beforeEach(async () => {
     mockProduct.published = true;
+    mockProduct.archived = false;
     mockFormat.price = 1290;
     mockFormat.stock = 10;
     cacheService = new CartCacheService();
@@ -663,6 +664,75 @@ describe('CartService', () => {
       expect(raw).not.toContain('alice@brume.test');
       expect(raw).not.toContain('bob@brume.test');
       expect(raw).not.toContain('Message prive');
+    });
+  });
+
+  describe('Produit archivé (US-082)', () => {
+    it('refuse un nouvel achat d un produit archivé (409 PRODUCT_UNAVAILABLE)', async () => {
+      mockProduct.archived = true;
+
+      const error: unknown = await service
+        .addItem('cart-archive-ajout', { formatId: 'fmt-1', quantity: 1 })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'PRODUCT_UNAVAILABLE',
+        details: [{ variantId: 'fmt-1', sku: 'EG-BAG-100' }],
+      });
+      expect(cacheService.get('cart-archive-ajout')).toBeNull();
+    });
+
+    it('bloque à la revalidation un panier constitué avant l archivage', async () => {
+      await service.addItem('cart-archive-ancien', {
+        formatId: 'fmt-1',
+        quantity: 2,
+      });
+      mockProduct.archived = true;
+
+      const result = await service.validateCart('cart-archive-ancien');
+
+      expect(result.valid).toBe(false);
+      expect(result.status).toBe('blocked');
+      expect(result.discrepancies).toEqual([
+        expect.objectContaining({ kind: 'removed' }),
+      ]);
+      expect(result.warnings).toEqual([
+        expect.objectContaining({ code: 'PRODUCT_UNAVAILABLE' }),
+      ]);
+      // la ligne reste visible pour que le client la retire, signalée indisponible
+      expect(result.cart.items).toHaveLength(1);
+      expect(result.cart.items[0].availability).toBe('OUT_OF_STOCK');
+    });
+
+    it('refuse d augmenter la quantité d une ligne archivée mais permet de la retirer', async () => {
+      const cart = await service.addItem('cart-archive-ligne', {
+        formatId: 'fmt-1',
+        quantity: 1,
+      });
+      const lineId = cart.items[0].id;
+      mockProduct.archived = true;
+
+      await expect(
+        service.updateItem('cart-archive-ligne', lineId, { quantity: 3 }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(cacheService.get('cart-archive-ligne')!.items[0].quantity).toBe(1);
+
+      const after = await service.removeItem('cart-archive-ligne', lineId);
+      expect(after.items).toHaveLength(0);
+    });
+
+    it('n importe pas un produit archivé lors de la fusion d un panier', async () => {
+      mockProduct.archived = true;
+
+      const result = await service.merge('cart-archive-fusion', [
+        { formatId: 'fmt-1', quantity: 1 },
+      ]);
+
+      expect(result.items).toHaveLength(0);
+      expect(result.warnings).toEqual([
+        expect.objectContaining({ code: 'PRODUCT_UNAVAILABLE' }),
+      ]);
     });
   });
 });

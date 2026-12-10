@@ -33,6 +33,9 @@ function buildProduct(overrides: Partial<Product> = {}): Product {
     howMuchCaffeine: CaffeineLevel.HIGH,
     moment: ConsumptionMoment.MORNING,
     published: true,
+    archived: false,
+    archivedAt: null,
+    archivedById: null,
     version: 1,
     createdById: null,
     ingredients: [],
@@ -125,7 +128,9 @@ describe('ProductsService', () => {
 
       await service.findCatalogue(query());
 
-      expect(builder.where).toHaveBeenCalledWith('product.published = true');
+      expect(builder.where).toHaveBeenCalledWith(
+        'product.published = true AND product.archived = false',
+      );
     });
 
     it('ajoute une condition par mot recherché, insensible à la casse et aux accents', async () => {
@@ -431,7 +436,7 @@ describe('ProductsService', () => {
       await service.findOne('product-1');
 
       expect(repository.findOne).toHaveBeenCalledWith({
-        where: { id: 'product-1', published: true },
+        where: { id: 'product-1', published: true, archived: false },
         relations: { ingredients: true, formats: true },
       });
     });
@@ -581,7 +586,9 @@ describe('ProductsService', () => {
 
       const result = await service.findSimilar('product-1');
 
-      expect(builder.where).toHaveBeenCalledWith('product.published = true');
+      expect(builder.where).toHaveBeenCalledWith(
+        'product.published = true AND product.archived = false',
+      );
       expect(builder.andWhere).toHaveBeenCalledWith('product.id IN (:...ids)', {
         ids: ['b', 'c', 'a'],
       });

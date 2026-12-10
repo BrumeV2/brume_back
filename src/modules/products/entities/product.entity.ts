@@ -20,6 +20,7 @@ import { ProfileProduct } from './profile-product.entity';
 
 @Entity('products')
 @Check('CHK_products_version', `"version" >= 1`)
+@Check('CHK_products_archived_at', `"archived" = ("archivedAt" IS NOT NULL)`)
 export class Product extends BaseEntity {
   @Column({ type: 'varchar' })
   name: string;
@@ -47,6 +48,26 @@ export class Product extends BaseEntity {
   // Défaut base à true pour les données antérieures ; l'API de création démarre en brouillon (false)
   @Column({ type: 'boolean', default: true })
   published: boolean;
+
+  // US-082 : retiré de la vente sans suppression. L'emporte sur `published` :
+  // un produit archivé n'est ni visible publiquement ni achetable. Formats, journal
+  // et historique de stock sont conservés (références des commandes passées).
+  @Column({ type: 'boolean', default: false })
+  archived: boolean;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  archivedAt: Date | null;
+
+  // Audit : compte à l'origine de l'archivage
+  @Column({ type: 'uuid', nullable: true })
+  archivedById: string | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({
+    name: 'archivedById',
+    foreignKeyConstraintName: 'FK_products_archived_by',
+  })
+  archivedBy?: Relation<User> | null;
 
   // Concurrence optimiste (US-081) : incrémentée à chaque modification effective.
   // Une modification fondée sur une version périmée est refusée (409).
@@ -85,4 +106,12 @@ export class Product extends BaseEntity {
   // favoris, créations et avis des clients
   @OneToMany(() => ProfileProduct, (link) => link.product)
   profileProducts: ProfileProduct[];
+}
+
+// Règle unique de mise en vente (US-082) : publié et non archivé.
+// Tolère un produit partiellement chargé : seul un refus explicite le retire.
+export function isOnSale(
+  product: Partial<Pick<Product, 'published' | 'archived'>>,
+): boolean {
+  return product.published !== false && product.archived !== true;
 }

@@ -9,6 +9,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, In, QueryFailedError } from 'typeorm';
 import type { EntityManager } from 'typeorm';
 import { AdminAuditService } from '../admin-security/admin-audit.service';
+import { recordInitialStock } from './admin-stock.service';
 import { AdminProductDto, ProductChangeDto } from './dto/admin-product.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import {
@@ -158,6 +159,7 @@ export class AdminProductsService {
     if (dto.published !== undefined) product.published = dto.published;
     if (dto.ingredientIds)
       product.ingredients = await findIngredients(manager, dto.ingredientIds);
+    const known = new Set(product.formats.map((format) => format.id));
     if (dto.formats) await applyFormats(manager, product, dto.formats);
 
     const changes = diffProducts(before, snapshotProduct(product));
@@ -174,6 +176,12 @@ export class AdminProductsService {
         changes,
       }),
     );
+    // US-005 : stock initial des formats ajoutés (id attribué par la sauvegarde)
+    await recordInitialStock(
+      manager,
+      saved.formats.filter((format) => !known.has(format.id)),
+      userId,
+    );
     await this.audit.record(
       {
         actorId: userId,
@@ -188,6 +196,63 @@ export class AdminProductsService {
       manager,
     );
     return { product: saved, changes };
+  }
+
+  // US-082 : retire le produit de la vente sans rien supprimer. La ligne est verrouillée
+  // le temps de la transition : de deux archivages simultanés, un seul produit une
+  // version et une entrée de journal. Archiver un produit déjà archivé ne change rien
+  // (idempotent) : même réponse, ni version ni journal supplémentaires.
+  // Formats (id, sku), journal et mouvements de stock restent en place : une commande
+  // passée garde ses références. Les paniers sont revalidés à leur prochaine lecture.
+  async archive(id: string, userId: string): Promise<AdminProductDto> {
+    const { product, archived } = await this.dataSource.transaction(
+      async (manager) => {
+        const locked = await manager.findOne(Product, {
+          select: { id: true, version: true, archived: true },
+          where: { id },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!locked) throw productNotFound();
+
+        let archived = false;
+        if (!locked.archived) {
+          const version = locked.version + 1;
+          await manager.update(
+            Product,
+            { id },
+            {
+              archived: true,
+              archivedAt: new Date(),
+              archivedById: userId,
+              version,
+            },
+          );
+          await manager.save(
+            manager.create(ProductChange, {
+              productId: id,
+              userId,
+              version,
+              changes: [{ field: 'archived', from: false, to: true }],
+            }),
+          );
+          archived = true;
+        }
+        const product = await manager.findOneOrFail(Product, {
+          where: { id },
+          relations: { formats: true, ingredients: true },
+        });
+        return { product, archived };
+      },
+    );
+    if (archived)
+      this.logger.log(
+        `Produit archivé id=${product.id} version=${product.version} formats=${product.formats.length} par utilisateur=${userId}`,
+      );
+    else
+      this.logger.log(
+        `Archivage sans effet id=${product.id} : déjà archivé (utilisateur=${userId})`,
+      );
+    return toAdminProductDto(product);
   }
 
   private async insert(
@@ -222,6 +287,8 @@ export class AdminProductsService {
         ),
       }),
     );
+    // US-005 : le stock initial ouvre l'historique de chaque format
+    await recordInitialStock(manager, saved.formats, userId);
     await this.audit.record(
       {
         actorId: userId,
@@ -304,10 +371,18 @@ async function applyFormats(
       });
       return;
     }
+    // US-005 : le stock d'un format existant ne change que par un ajustement journalisé
+    // (POST …/stock-adjustments). Le renvoyer inchangé reste permis.
+    if (input.stock !== undefined && input.stock !== format.stock) {
+      errors.push({
+        field: `formats.${index}.stock`,
+        constraints: ['useStockAdjustment'],
+      });
+      return;
+    }
     if (input.packaging !== undefined) format.packaging = input.packaging;
     if (input.quantity !== undefined) format.quantity = input.quantity;
     if (input.price !== undefined) format.price = input.price;
-    if (input.stock !== undefined) format.stock = input.stock;
   });
   if (errors.length)
     throw validationError('Un ou plusieurs formats sont invalides.', errors);
@@ -397,6 +472,9 @@ export function toAdminProductDto(product: Product): AdminProductDto {
     howMuchCaffeine: product.howMuchCaffeine,
     moment: product.moment,
     published: product.published,
+    archived: product.archived,
+    archivedAt: product.archivedAt,
+    archivedById: product.archivedById,
     version: product.version,
     ingredients: [...product.ingredients]
       .sort(

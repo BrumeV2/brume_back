@@ -99,10 +99,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
       code: safe?.code ?? code,
       message:
         safe?.code && typeof safe.message === 'string' ? safe.message : message,
-      // 409 : conflit d'unicité exprimé comme une validation (contrat US-080)
-      ...((status === 400 || status === 409) &&
-      safe?.code === 'VALIDATION_ERROR' &&
-      Array.isArray(safe.details)
+      ...(exposesDetails(status, safe?.code) && Array.isArray(safe?.details)
         ? { details: safe.details }
         : {}),
       path,
@@ -110,4 +107,14 @@ export class ApiExceptionFilter implements ExceptionFilter {
       timestamp: new Date().toISOString(),
     });
   }
+}
+
+// Seuls des détails construits par l'API sont renvoyés, jamais ceux d'une erreur tierce.
+// 400/409 VALIDATION_ERROR : champs refusés, dont le conflit d'unicité (contrat US-080).
+// 409 PRODUCT_UNAVAILABLE : références retirées de la vente (contrat, US-082).
+function exposesDetails(status: number, code: string | undefined): boolean {
+  return (
+    ((status === 400 || status === 409) && code === 'VALIDATION_ERROR') ||
+    (status === 409 && code === 'PRODUCT_UNAVAILABLE')
+  );
 }
