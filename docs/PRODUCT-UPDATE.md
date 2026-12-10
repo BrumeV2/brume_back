@@ -37,6 +37,7 @@ Mêmes bornes qu'à la création (voir [`PRODUCT-CREATION.md`](PRODUCT-CREATION.
 ### Formats
 
 - **Avec `id`** : modifie ce format du produit. Les champs absents restent inchangés. La référence (`sku`) **ne se modifie pas** : si elle est envoyée, elle doit être identique (sinon `400`, `formats.N.sku` / `immutable`).
+- **Stock d'un format existant** : depuis US-005, il ne se modifie plus par le PATCH mais par un ajustement journalisé (voir [`STOCK-ADJUSTMENT.md`](STOCK-ADJUSTMENT.md)). Renvoyer la valeur actuelle reste permis ; une autre valeur donne `400`, `formats.N.stock` / `useStockAdjustment`. Le stock d'un **nouveau** format reste saisi ici (stock initial).
 - **Sans `id`** : ajoute un format (`sku`, `packaging`, `quantity`, `price` obligatoires ; `stock` vaut 0 par défaut).
 - **Un format absent de la liste reste inchangé.** Le PATCH ne supprime jamais de format : retirer un format de la vente relève de l'archivage (US-082).
 - Le couple `packaging` + `quantity` doit rester distinct sur l'ensemble des formats du produit après modification. Échanger les grammages de deux formats dans une même requête est permis : la contrainte `UQ_product_formats_packaging_quantity` est vérifiée au commit (`DEFERRABLE INITIALLY DEFERRED`).
@@ -46,7 +47,7 @@ Mêmes bornes qu'à la création (voir [`PRODUCT-CREATION.md`](PRODUCT-CREATION.
 | HTTP | Code | Cas |
 |---|---|---|
 | 200 | — | `AdminProductDto` à jour, avec la nouvelle `version` |
-| 400 | `VALIDATION_ERROR` | champ invalide (`formats.0.price`), champ inconnu, ingrédient introuvable (`ingredientIds` / `exists`), format d'un autre produit (`formats.N.id` / `exists`), référence modifiée (`formats.N.sku` / `immutable`), couple répété (`formats` / `uniquePackagingQuantity`) |
+| 400 | `VALIDATION_ERROR` | champ invalide (`formats.0.price`), champ inconnu, ingrédient introuvable (`ingredientIds` / `exists`), format d'un autre produit (`formats.N.id` / `exists`), référence modifiée (`formats.N.sku` / `immutable`), stock modifié (`formats.N.stock` / `useStockAdjustment`), couple répété (`formats` / `uniquePackagingQuantity`) |
 | 401 | `UNAUTHENTICATED` | pas de session |
 | 403 | `FORBIDDEN` | rôle ADMIN manquant |
 | 403 | `CSRF_INVALID` | session par cookie sans `Origin` autorisée ou sans `X-CSRF-Protection: 1` (non exigé avec un token Bearer) |
