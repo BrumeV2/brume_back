@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller';
 import { configurationLoaders, DatabaseConfig } from './config';
+import { AdminModule } from './modules/admin/admin.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { CartModule } from './modules/cart/cart.module';
 import { ProductsModule } from './modules/products/products.module';
@@ -29,6 +30,7 @@ import { ProductsModule } from './modules/products/products.module';
         };
       },
     }),
+    AdminModule,
     AuthModule,
     CartModule,
     ProductsModule,
