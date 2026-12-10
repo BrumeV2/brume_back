@@ -10,6 +10,7 @@ import {
 import { User } from '../../users/entities/user.entity';
 import type { CheckoutContext } from '../interfaces/checkout-context.interface';
 import type { ShippingAddressDto } from '../../shipping/dto/shipping-address.dto';
+import type { ShippingState } from '../../shipping/dto/shipping-offers.dto';
 
 /** Durable snapshot of an authenticated US-025 checkout, independent of profile edits. */
 @Entity('contextes_checkout')
@@ -40,6 +41,9 @@ export class Checkout {
   validationStatus!: 'shippo_verified' | 'local_only' | null;
   @Column({ name: 'adresse_updated_at', type: 'timestamptz', nullable: true })
   addressUpdatedAt!: Date | null;
+  // US-027: offers of the last rating call; valid only while their fingerprint matches.
+  @Column({ name: 'livraison', type: 'jsonb', nullable: true })
+  shipping!: ShippingState | null;
   // Reserved for the future order transition; no public endpoint can set/unset this.
   @Column({ name: 'finalized_at', type: 'timestamptz', nullable: true })
   finalizedAt!: Date | null;

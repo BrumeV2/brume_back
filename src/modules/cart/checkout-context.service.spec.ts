@@ -70,3 +70,49 @@ describe('Checkout cleanup lifecycle', () => {
     ).toThrow();
   });
 });
+
+describe('Checkout context versioning (US-027 shipping invalidation)', () => {
+  const line = (formatId: string, quantity = 1) =>
+    ({
+      id: 'line-1',
+      itemType: 'format',
+      formatId,
+      sku: 'SKU',
+      productName: 'Thé',
+      productSlug: 'the',
+      variantLabel: '100 g',
+      unitPriceCents: 1000,
+      quantity,
+      lineTotalCents: 1000 * quantity,
+      availability: 'IN_STOCK',
+      ageRestricted: false,
+    }) as const;
+  const params = (items: ReturnType<typeof line>[]) => ({
+    cartId: 'user:u',
+    status: 'valid' as const,
+    itemsCount: items.reduce((n, i) => n + i.quantity, 0),
+    itemsTotalCents: items.reduce((n, i) => n + i.lineTotalCents, 0),
+    items: [...items],
+    warnings: [],
+    discrepancies: [],
+  });
+  const service = () =>
+    new CheckoutContextService(
+      {} as unknown as Repository<Checkout>,
+      new ConfigService(),
+    );
+  it('keeps the version for an identical cart', () => {
+    const s = service();
+    const first = s.createOrUpdateContext(params([line('a')]));
+    expect(s.createOrUpdateContext(params([line('a')])).version).toBe(
+      first.version,
+    );
+  });
+  it('bumps the version when a variant is swapped at the same price and count', () => {
+    const s = service();
+    const first = s.createOrUpdateContext(params([line('a')]));
+    const next = s.createOrUpdateContext(params([line('b')]));
+    expect(next.version).toBe(first.version + 1);
+    expect(next.items[0].formatId).toBe('b');
+  });
+});

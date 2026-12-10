@@ -15,6 +15,18 @@ import {
   ShippingAddressResponseDto,
 } from './dto/shipping-address.dto';
 
+export function assertEditable(checkout: Checkout): void {
+  if (
+    checkout.finalizedAt ||
+    checkout.snapshot.status !== 'valid' ||
+    checkout.snapshot.expiresAt <= Date.now()
+  )
+    throw new ConflictException({
+      code: 'CHECKOUT_NOT_EDITABLE',
+      message: 'Ce contexte de checkout ne peut plus être modifié.',
+    });
+}
+
 @Injectable()
 export class ShippingAddressService {
   constructor(
@@ -30,18 +42,6 @@ export class ShippingAddressService {
     if (!checkout) throw new NotFoundException();
     return checkout;
   }
-  private editable(checkout: Checkout): void {
-    if (
-      checkout.finalizedAt ||
-      checkout.snapshot.status !== 'valid' ||
-      checkout.snapshot.expiresAt <= Date.now()
-    )
-      throw new ConflictException({
-        code: 'CHECKOUT_NOT_EDITABLE',
-        message:
-          'Ce contexte de checkout ne permet plus de modifier l’adresse.',
-      });
-  }
   async get(id: string, userId: string): Promise<ShippingAddressResponseDto> {
     return this.response(await this.owned(id, userId));
   }
@@ -51,7 +51,7 @@ export class ShippingAddressService {
     address: ShippingAddressDto,
   ): Promise<ShippingAddressResponseDto> {
     const before = await this.owned(id, userId);
-    this.editable(before);
+    assertEditable(before);
     this.policy.assertAllowed(address);
     // Missing required configuration is a technical failure, not an invalid destination.
     if (this.config.requireProviderValidation && !this.config.apiKey)
@@ -75,7 +75,7 @@ export class ShippingAddressService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!checkout) throw new NotFoundException();
-      this.editable(checkout);
+      assertEditable(checkout);
       if (checkout.snapshot.version !== before.snapshot.version)
         throw new ConflictException({
           code: 'CHECKOUT_NOT_EDITABLE',

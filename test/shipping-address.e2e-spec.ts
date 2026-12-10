@@ -37,6 +37,13 @@ import { AddIngredientAliases1795651200000 } from '../src/database/migrations/17
 import { AddProductCreation1795737600000 } from '../src/database/migrations/1795737600000-AddProductCreation';
 import { AddProductUpdate1795824000000 } from '../src/database/migrations/1795824000000-AddProductUpdate';
 import { CreateCheckoutShippingAddresses1796860800000 } from '../src/database/migrations/1796860800000-CreateCheckoutShippingAddresses';
+import { AddCheckoutShippingOffers1796947200000 } from '../src/database/migrations/1796947200000-AddCheckoutShippingOffers';
+import { Product } from '../src/modules/products/entities/product.entity';
+import { ProductFormat } from '../src/modules/products/entities/product-format.entity';
+import { Packaging } from '../src/modules/products/enums/packaging.enum';
+import { CaffeineLevel } from '../src/modules/products/enums/caffeine-level.enum';
+import { ConsumptionMoment } from '../src/modules/products/enums/consumption-moment.enum';
+import type { ShippingOffersResponseDto } from '../src/modules/shipping/dto/shipping-offers.dto';
 
 // Real PostgreSQL, real SessionGuard/ValidationPipe/HTTP, only Shippo HTTP is mocked.
 describe('US-026 shipping addresses (PostgreSQL + HTTP)', () => {
@@ -113,6 +120,7 @@ describe('US-026 shipping addresses (PostgreSQL + HTTP)', () => {
             AddProductUpdate1795824000000,
             CreateCheckoutShippingAddresses1796860800000,
             IndexCheckoutExpiration1796860900000,
+            AddCheckoutShippingOffers1796947200000,
           ],
           migrationsRun: true,
           synchronize: false,
@@ -878,5 +886,722 @@ describe('US-026 shipping addresses (PostgreSQL + HTTP)', () => {
         ).properties!,
       ).sort(),
     );
+  });
+  // US-027: real PostgreSQL + HTTP; only Shippo fetch and the clock are controlled.
+  describe('US-027 shipping offers and selection', () => {
+    let formats: ProductFormat[];
+    const offersOf = (response: { body: unknown }) =>
+      response.body as ShippingOffersResponseDto;
+    const offersPath = (id = contextId) =>
+      `/api/checkout/${id}/shipping-offers`;
+    const methodPath = (id = contextId) =>
+      `/api/checkout/${id}/shipping-method`;
+    const refresh = (token = aliceToken, id = contextId) =>
+      request(app.getHttpServer())
+        .post(offersPath(id))
+        .set('Authorization', `Bearer ${token}`);
+    const read = (token = aliceToken, id = contextId) =>
+      request(app.getHttpServer())
+        .get(offersPath(id))
+        .set('Authorization', `Bearer ${token}`);
+    const select = (body: object, token = aliceToken, id = contextId) =>
+      request(app.getHttpServer())
+        .put(methodPath(id))
+        .set('Authorization', `Bearer ${token}`)
+        .send(body);
+    const cart = (
+      method: 'post' | 'patch' | 'delete',
+      path: string,
+      body?: object,
+      token = aliceToken,
+    ) =>
+      request(app.getHttpServer())
+        [method](`/api/cart${path}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send(body);
+    const validate = async (token = aliceToken) =>
+      (
+        (await cart('post', '/validate', undefined, token).expect(200))
+          .body as {
+          checkoutContextId: string;
+        }
+      ).checkoutContextId;
+    const rate = (token: string, amount: string, extra = {}) => ({
+      object_id: `rate_${token}_${amount}`,
+      amount,
+      currency: 'EUR',
+      provider: token.startsWith('chrono') ? 'Chronopost' : 'Colissimo',
+      servicelevel: { name: token, token },
+      estimated_days: null,
+      duration_terms: '',
+      ...extra,
+    });
+    const shipment = (rates: unknown[]) =>
+      new Response(
+        JSON.stringify({
+          object_id: 'shp_1',
+          status: 'SUCCESS',
+          test: true,
+          rates,
+        }),
+      );
+    const defaultRates = () => [
+      rate('colissimo_home', '10.05'),
+      rate('chronopost_13', '18.06', { estimated_days: 1 }),
+      rate('colissimo_pick_up_point', '8.16'),
+      rate('colissimo_home', '9.00', { currency: 'USD', object_id: 'usd' }),
+    ];
+    const shift = (ms: number) => {
+      const now = Date.now();
+      jest.spyOn(Date, 'now').mockReturnValue(now + ms);
+    };
+    const row = () =>
+      db.getRepository(Checkout).findOneByOrFail({ id: contextId });
+    const lines = async () =>
+      (
+        (await cart('post', '/validate').expect(200)).body as {
+          cart: { items: { id: string; formatId: string }[] };
+        }
+      ).cart.items;
+
+    beforeEach(async () => {
+      if (!db) return;
+      const product = await db.getRepository(Product).save(
+        db.getRepository(Product).create({
+          name: 'Thé test US-027',
+          howMuchCaffeine: CaffeineLevel.LOW,
+          moment: ConsumptionMoment.MORNING,
+          formats: [
+            {
+              sku: 'US027-A',
+              packaging: Packaging.BAG,
+              quantity: 250,
+              price: 1200,
+              stock: 50,
+            },
+            {
+              sku: 'US027-B',
+              packaging: Packaging.TIN,
+              quantity: 500,
+              price: 1200,
+              stock: 50,
+            },
+            {
+              sku: 'US027-C',
+              packaging: Packaging.BOX,
+              quantity: 100,
+              price: 2000,
+              stock: 50,
+            },
+          ],
+        }),
+      );
+      formats = [...product.formats].sort((a, b) => a.sku.localeCompare(b.sku));
+      app.get(CartCacheService).clear();
+      await cart('post', '/items', {
+        formatId: formats[0].id,
+        quantity: 2,
+      }).expect(201);
+      await cart('post', '/items', {
+        formatId: formats[1].id,
+        quantity: 1,
+      }).expect(201);
+      Object.assign(app.get(ShippingConfig), {
+        sender: {
+          name: 'Brume Test',
+          street1: '1 rue Fictive',
+          street2: '',
+          city: 'Paris',
+          zip: '75001',
+          country: 'FR',
+          phone: '',
+        },
+        parcelDimensionsCm: [30, 22, 10],
+        packagingWeightG: 150,
+        offerTtlSeconds: 900,
+        serviceTokens: ['colissimo_home', 'chronopost_13'],
+        excludedFrenchPrefixes: ['20', '97', '98'],
+      });
+      contextId = await validate();
+      await put().expect(200);
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(shipment(defaultRates())),
+      );
+    });
+    afterEach(async () => {
+      await db?.query('TRUNCATE TABLE products CASCADE');
+    });
+
+    it('rates the confirmed cart from backend data and returns only normalized, allowed EUR offers', async () => {
+      expect(offersOf(await read().expect(200))).toMatchObject({
+        status: 'REFRESH_REQUIRED',
+        offers: [],
+        shippingCents: null,
+        totalCents: 3600,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+      const body = offersOf(await refresh().expect(200));
+      expect(body).toMatchObject({
+        checkoutContextId: contextId,
+        status: 'AVAILABLE',
+        selectedOfferId: null,
+        requiresSelection: true,
+        itemsTotalCents: 3600,
+        shippingCents: null,
+        totalCents: 3600,
+      });
+      expect(
+        body.offers.map((o) => [
+          o.carrier,
+          o.serviceCode,
+          o.amountCents,
+          o.currency,
+          o.estimatedDays,
+        ]),
+      ).toEqual([
+        ['Colissimo', 'colissimo_home', 1005, 'EUR', null],
+        ['Chronopost', 'chronopost_13', 1806, 'EUR', 1],
+      ]);
+      expect(JSON.stringify(body)).not.toMatch(
+        /rate_|shp_|providerAmount|Paix/,
+      );
+      const [url, options] = fetchMock.mock.calls[0];
+      expect(url).toBe('https://api.goshippo.com/shipments/');
+      const sent = JSON.parse(options!.body as string) as Record<
+        string,
+        unknown
+      >;
+      // 250 g × 2 + 500 g × 1 + 150 g packaging
+      expect(sent).toMatchObject({
+        address_from: { name: 'Brume Test', zip: '75001' },
+        address_to: { zip: '75002', country: 'FR' },
+        parcels: [{ weight: '1150', mass_unit: 'g', length: '30' }],
+        async: false,
+      });
+      const stored = (await row()).shipping!;
+      expect(stored.offers[0]).toMatchObject({
+        rateId: 'rate_colissimo_home_10.05',
+        shipmentId: 'shp_1',
+        providerAmountCents: 1005,
+      });
+      expect(JSON.stringify(stored)).not.toContain('Paix');
+      // Cached: neither GET nor a repeated refresh calls Shippo again.
+      expect(offersOf(await read().expect(200)).offers).toEqual(body.offers);
+      expect(offersOf(await refresh().expect(200)).offers).toEqual(body.offers);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns a single offer, and an explicit cached NO_OFFERS result', async () => {
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(shipment([rate('colissimo_home', '10.05')])),
+      );
+      expect(offersOf(await refresh().expect(200)).offers).toHaveLength(1);
+      await db.getRepository(Checkout).update(contextId, { shipping: null });
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(shipment([rate('colissimo_pick_up_point', '8.16')])),
+      );
+      expect(offersOf(await refresh().expect(200))).toMatchObject({
+        status: 'NO_OFFERS',
+        offers: [],
+        requiresSelection: true,
+      });
+      await refresh().expect(200);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('selects by id only, persists, updates the total idempotently and allows changing the choice', async () => {
+      const [home, express] = offersOf(await refresh().expect(200)).offers;
+      const selected = offersOf(await select({ offerId: home.id }).expect(200));
+      expect(selected).toMatchObject({
+        selectedOfferId: home.id,
+        requiresSelection: false,
+        shippingCents: 1005,
+        totalCents: 4605,
+      });
+      expect(offersOf(await select({ offerId: home.id }).expect(200))).toEqual(
+        selected,
+      );
+      expect(offersOf(await read().expect(200))).toEqual(selected);
+      expect((await row()).shipping!.selectedOfferId).toBe(home.id);
+      expect(
+        offersOf(await select({ offerId: express.id }).expect(200)),
+      ).toMatchObject({ shippingCents: 1806, totalCents: 5406 });
+      for (const forged of [
+        { offerId: home.id, amountCents: 1 },
+        { offerId: home.id, currency: 'USD' },
+        { amountCents: 0 },
+        { offerId: 'rate_colissimo_home_10.05' },
+      ])
+        await select(forged).expect(400);
+      expect(offersOf(await read().expect(200)).shippingCents).toBe(1806);
+    });
+
+    it('applies the existing D-008 free-shipping threshold to the billed amount only', async () => {
+      await cart('patch', `/items/${(await lines())[0].id}`, {
+        quantity: 4,
+      }).expect(200);
+      contextId = await validate();
+      const body = offersOf(await refresh().expect(200));
+      expect(body.itemsTotalCents).toBe(6000);
+      expect(body.offers.map((o) => o.amountCents)).toEqual([0, 0]);
+      expect((await row()).shipping!.offers[0].providerAmountCents).toBe(1005);
+    });
+
+    it('rejects unknown offers, offers from another checkout and access by another user', async () => {
+      await refresh().expect(200);
+      expect(
+        (await select({ offerId: randomUUID() }).expect(422)).body,
+      ).toMatchObject({ code: 'SHIPPING_OFFER_INVALID' });
+      await cart(
+        'post',
+        '/items',
+        { formatId: formats[2].id, quantity: 1 },
+        bobToken,
+      ).expect(201);
+      const bobContext = await validate(bobToken);
+      await request(app.getHttpServer())
+        .put(`/api/checkout/${bobContext}/shipping-address`)
+        .set('Authorization', `Bearer ${bobToken}`)
+        .send(address)
+        .expect(200);
+      const bobOffer = offersOf(await refresh(bobToken, bobContext).expect(200))
+        .offers[0];
+      expect(
+        (await select({ offerId: bobOffer.id }).expect(422)).body,
+      ).toMatchObject({ code: 'SHIPPING_OFFER_INVALID' });
+      await read(bobToken).expect(404);
+      await refresh(bobToken).expect(404);
+      await select({ offerId: bobOffer.id }, bobToken).expect(404);
+      await read(aliceToken, bobContext).expect(404);
+      await request(app.getHttpServer()).get(offersPath()).expect(401);
+      await request(app.getHttpServer())
+        .post(offersPath())
+        .set('Origin', origin)
+        .set('X-CSRF-Protection', '1')
+        .expect(401);
+    });
+
+    it('expires offers with the clock: no selection, no amount, new rates on refresh', async () => {
+      const [home] = offersOf(await refresh().expect(200)).offers;
+      await select({ offerId: home.id }).expect(200);
+      shift(899_000);
+      expect(offersOf(await read().expect(200)).selectedOfferId).toBe(home.id);
+      shift(900_000);
+      expect(offersOf(await read().expect(200))).toMatchObject({
+        status: 'REFRESH_REQUIRED',
+        offers: [],
+        selectedOfferId: null,
+        requiresSelection: true,
+        shippingCents: null,
+        totalCents: 3600,
+      });
+      expect(
+        (await select({ offerId: home.id }).expect(410)).body,
+      ).toMatchObject({ code: 'SHIPPING_OFFER_EXPIRED' });
+      const renewed = offersOf(await refresh().expect(200));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(renewed).toMatchObject({
+        status: 'AVAILABLE',
+        selectedOfferId: null,
+      });
+      expect(renewed.offers[0].id).not.toBe(home.id);
+    });
+
+    it('never lets an offer outlive its checkout context', async () => {
+      const expiresAt = Date.now() + 60_000;
+      const current = await row();
+      current.snapshot.expiresAt = expiresAt;
+      await db.getRepository(Checkout).save(current);
+      expect(Date.parse(offersOf(await refresh().expect(200)).expiresAt!)).toBe(
+        expiresAt,
+      );
+    });
+
+    it.each([
+      [
+        'address',
+        () => put({ ...address, line1: '12 rue de la Paix' }).expect(200),
+      ],
+      [
+        'postal code',
+        () =>
+          put({ ...address, postalCode: '69002', city: 'Lyon' }).expect(200),
+      ],
+      [
+        'quantity',
+        async () => {
+          await cart('patch', `/items/${(await lines())[0].id}`, {
+            quantity: 3,
+          }).expect(200);
+          await validate();
+        },
+      ],
+      [
+        'added product',
+        async () => {
+          await cart('post', '/items', {
+            formatId: formats[2].id,
+            quantity: 1,
+          }).expect(201);
+          await validate();
+        },
+      ],
+      [
+        'removed product',
+        async () => {
+          await cart('delete', `/items/${(await lines())[1].id}`).expect(200);
+          await validate();
+        },
+      ],
+      [
+        'variant swapped at same price and count',
+        async () => {
+          const items = await lines();
+          await cart(
+            'delete',
+            `/items/${items.find((i) => i.formatId === formats[1].id)!.id}`,
+          ).expect(200);
+          await cart(
+            'patch',
+            `/items/${items.find((i) => i.formatId === formats[0].id)!.id}`,
+            { quantity: 1 },
+          ).expect(200);
+          await cart('post', '/items', {
+            formatId: formats[1].id,
+            quantity: 2,
+          }).expect(201);
+          await validate();
+        },
+      ],
+      [
+        'catalogue weight',
+        () =>
+          db
+            .getRepository(ProductFormat)
+            .update(formats[0].id, { quantity: 300 }),
+      ],
+    ])(
+      'invalidates the selection after a %s change and requires new rates',
+      async (_name, change) => {
+        const [home] = offersOf(await refresh().expect(200)).offers;
+        await select({ offerId: home.id }).expect(200);
+        await change();
+        const stale = offersOf(await read().expect(200));
+        expect(stale).toMatchObject({
+          status: 'REFRESH_REQUIRED',
+          offers: [],
+          selectedOfferId: null,
+          shippingCents: null,
+        });
+        expect(stale.totalCents).toBe(stale.itemsTotalCents);
+        expect(
+          (await select({ offerId: home.id }).expect(409)).body,
+        ).toMatchObject({ code: 'SHIPPING_CONTEXT_CHANGED' });
+        const renewed = offersOf(await refresh().expect(200));
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        await select({ offerId: renewed.offers[0].id }).expect(200);
+      },
+    );
+
+    it('caps Shippo calls per checkout without refusing a quick address correction', async () => {
+      await refresh().expect(200);
+      for (let n = 2; n <= 10; n++) {
+        await put({ ...address, line1: `${n} rue de la Paix` }).expect(200);
+        await refresh().expect(200);
+      }
+      await put({ ...address, line1: '11 rue de la Paix' }).expect(200);
+      expect((await refresh().expect(429)).body).toMatchObject({
+        code: 'RATE_LIMITED',
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(10);
+      shift(10 * 60_000 + 1);
+      await refresh().expect(200);
+      expect(fetchMock).toHaveBeenCalledTimes(11);
+    });
+
+    it('shares one budget across a burst of parallel refreshes', async () => {
+      // A failing provider never yields fresh offers: every request needs a call.
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(new Response('down', { status: 503 })),
+      );
+      const statuses = (
+        await Promise.all(Array.from({ length: 15 }, () => refresh()))
+      ).map((r) => r.status);
+      expect(fetchMock).toHaveBeenCalledTimes(10);
+      expect(statuses.filter((s) => s === 503)).toHaveLength(10);
+      expect(statuses.filter((s) => s === 429)).toHaveLength(5);
+    });
+
+    it('expires offers when the served zones change', async () => {
+      await refresh().expect(200);
+      Object.assign(app.get(ShippingConfig), {
+        excludedFrenchPrefixes: ['75'],
+      });
+      expect(offersOf(await read().expect(200)).status).toBe(
+        'REFRESH_REQUIRED',
+      );
+    });
+
+    it('keeps the selection when the cart is revalidated unchanged or an earlier step is viewed', async () => {
+      const [home] = offersOf(await refresh().expect(200)).offers;
+      await select({ offerId: home.id }).expect(200);
+      await validate();
+      await get().expect(200);
+      expect(offersOf(await read().expect(200)).selectedOfferId).toBe(home.id);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [
+        'cart',
+        async () => {
+          await cart('patch', `/items/${(await lines())[0].id}`, {
+            quantity: 3,
+          }).expect(200);
+          await validate();
+        },
+      ],
+      [
+        'address',
+        () =>
+          put({ ...address, postalCode: '69002', city: 'Lyon' }).expect(200),
+      ],
+    ])(
+      'discards a Shippo answer if the %s changed during the call',
+      async (_name, change) => {
+        fetchMock.mockImplementation(async () => {
+          await change();
+          return shipment(defaultRates());
+        });
+        expect((await refresh().expect(409)).body).toMatchObject({
+          code: 'SHIPPING_CONTEXT_CHANGED',
+        });
+        // The call is counted, but no offer is attached to the changed context.
+        expect((await row()).shipping).toMatchObject({
+          offers: [],
+          calls: [expect.any(Number)],
+        });
+      },
+    );
+
+    it('keeps the stored offers and selection when an older concurrent answer arrives late', async () => {
+      let release!: () => void;
+      fetchMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve(shipment(defaultRates()));
+          }),
+      );
+      const pending = refresh().then((r) => r);
+      while (!release) await new Promise((r) => setTimeout(r, 5));
+      const [home] = offersOf(await refresh().expect(200)).offers;
+      await select({ offerId: home.id }).expect(200);
+      release();
+      const body = offersOf(await pending);
+      expect(body.selectedOfferId).toBe(home.id);
+      expect((await row()).shipping!.selectedOfferId).toBe(home.id);
+    });
+
+    it('serializes concurrent selections to one consistent choice', async () => {
+      const [home, express] = offersOf(await refresh().expect(200)).offers;
+      const results = await Promise.all([
+        select({ offerId: home.id }).expect(200),
+        select({ offerId: express.id }).expect(200),
+      ]);
+      const final = (await row()).shipping!;
+      expect([home.id, express.id]).toContain(final.selectedOfferId);
+      expect(results.map((r) => offersOf(r).selectedOfferId)).toEqual([
+        home.id,
+        express.id,
+      ]);
+      expect(offersOf(await read().expect(200)).totalCents).toBe(
+        final.selectedOfferId === home.id ? 4605 : 5406,
+      );
+    });
+
+    it('rolls back a failed persistence without a partial selection', async () => {
+      const [home] = offersOf(await refresh().expect(200)).offers;
+      const { Repository } = await import('typeorm');
+      jest
+        .spyOn(Repository.prototype, 'save')
+        .mockRejectedValueOnce(new Error('db down'));
+      expect(
+        (await select({ offerId: home.id }).expect(503)).body,
+      ).toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+      expect((await row()).shipping!.selectedOfferId).toBeNull();
+    });
+
+    it.each([
+      [
+        'finalized',
+        'CHECKOUT_NOT_EDITABLE',
+        (c: Checkout) => {
+          c.finalizedAt = new Date();
+        },
+      ],
+      [
+        'expired',
+        'CHECKOUT_NOT_EDITABLE',
+        (c: Checkout) => {
+          c.snapshot.expiresAt = Date.now() - 1;
+        },
+      ],
+      [
+        'empty',
+        'CART_EMPTY',
+        (c: Checkout) => {
+          c.snapshot.status = 'empty';
+        },
+      ],
+      [
+        'unconfirmed',
+        'CART_CHANGED',
+        (c: Checkout) => {
+          c.snapshot.status = 'changed';
+        },
+      ],
+    ])(
+      'refuses rating and selection for a %s checkout',
+      async (_name, code, mutate) => {
+        const [home] = offersOf(await refresh().expect(200)).offers;
+        const current = await row();
+        mutate(current);
+        await db.getRepository(Checkout).save(current);
+        expect((await refresh().expect(409)).body).toMatchObject({ code });
+        expect(
+          (await select({ offerId: home.id }).expect(409)).body,
+        ).toMatchObject({ code });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each([
+      [
+        'missing address',
+        422,
+        'SHIPPING_ADDRESS_REQUIRED',
+        () => db.getRepository(Checkout).update(contextId, { address: null }),
+      ],
+      [
+        'unserved destination',
+        422,
+        'SHIPPING_ZONE_NOT_SERVED',
+        () => {
+          Object.assign(app.get(ShippingConfig), {
+            excludedFrenchPrefixes: ['75'],
+          });
+        },
+      ],
+      [
+        'missing sender',
+        503,
+        'SHIPPING_CONFIGURATION_INVALID',
+        () => {
+          Object.assign(app.get(ShippingConfig), { sender: null });
+        },
+      ],
+      [
+        'missing parcel size',
+        503,
+        'SHIPPING_CONFIGURATION_INVALID',
+        () => {
+          Object.assign(app.get(ShippingConfig), { parcelDimensionsCm: null });
+        },
+      ],
+      [
+        'item without weight',
+        422,
+        'SHIPPING_PARCEL_UNAVAILABLE',
+        async () => {
+          await cart('post', '/items', {
+            giftCard: { amount: 5000 },
+            quantity: 1,
+          }).expect(201);
+          await validate();
+        },
+      ],
+    ])(
+      'reports %s explicitly without calling Shippo',
+      async (_name, status, code, setup) => {
+        await Promise.resolve(setup());
+        expect((await refresh().expect(status)).body).toMatchObject({ code });
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      [
+        'timeout',
+        () => Promise.reject(new DOMException('timeout', 'TimeoutError')),
+      ],
+      ['network', () => Promise.reject(new TypeError('secret'))],
+      ['401', () => Promise.resolve(new Response('secret', { status: 401 }))],
+      ['429', () => Promise.resolve(new Response('secret', { status: 429 }))],
+      ['500', () => Promise.resolve(new Response('secret', { status: 500 }))],
+      ['malformed', () => Promise.resolve(new Response('{"rates":"x"}'))],
+    ])(
+      'reports a %s provider failure as 503, never as no offers',
+      async (_name, failure) => {
+        fetchMock.mockImplementation(failure);
+        const body = (await refresh().expect(503)).body as {
+          code: string;
+          message: string;
+        };
+        expect(body).toMatchObject({ code: 'SHIPPING_PROVIDER_UNAVAILABLE' });
+        expect(JSON.stringify(body)).not.toContain('secret');
+        expect((await row()).shipping?.offers).toEqual([]);
+        expect(offersOf(await read().expect(200)).status).toBe(
+          'REFRESH_REQUIRED',
+        );
+      },
+    );
+
+    it('round-trips its migration', async () => {
+      const runner = db.createQueryRunner();
+      await runner.connect();
+      await runner.startTransaction();
+      try {
+        const migration = new AddCheckoutShippingOffers1796947200000();
+        await migration.down(runner);
+        await migration.up(runner);
+        const columns = (await runner.query(
+          "SELECT data_type FROM information_schema.columns WHERE table_name = 'contextes_checkout' AND column_name = 'livraison'",
+        )) as { data_type: string }[];
+        expect(columns).toEqual([{ data_type: 'jsonb' }]);
+      } finally {
+        await runner.rollbackTransaction();
+        await runner.release();
+      }
+    });
+
+    it('publishes the endpoints and business errors in Swagger and the contract', () => {
+      const doc = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().build(),
+      );
+      const contract = parse(
+        readFileSync('docs/contract/openapi.yaml', 'utf8'),
+      ) as OpenAPIObject;
+      for (const [path, method, statuses] of [
+        ['/checkout/{contextId}/shipping-offers', 'get', ['200', '401', '404']],
+        [
+          '/checkout/{contextId}/shipping-offers',
+          'post',
+          ['200', '401', '404', '409', '422', '503'],
+        ],
+        [
+          '/checkout/{contextId}/shipping-method',
+          'put',
+          ['200', '400', '401', '404', '409', '410', '422'],
+        ],
+      ] as const) {
+        const generated = doc.paths[`/api${path}`]?.[method];
+        for (const status of statuses)
+          expect(generated?.responses[status]).toBeDefined();
+        expect(
+          Object.keys(contract.paths[path]?.[method]?.responses ?? {}),
+        ).toEqual(expect.arrayContaining([...statuses]));
+      }
+    });
   });
 });
